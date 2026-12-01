@@ -1,6 +1,6 @@
-port: COM8
+port: COM3
 dry_run: false
-robot_id: team-11
+robot_id: team11
 urdf_path: assets/so101/so101_new_calib.urdf
 target_frame: gripper_frame_link
 home_arm_deg:
