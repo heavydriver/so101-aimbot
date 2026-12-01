@@ -24,6 +24,7 @@ class CursorState:
 
     x: float
     y: float
+    debug: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -50,3 +51,4 @@ class PerceptionResult:
     targets: list[Target] = field(default_factory=list)
     cursor: CursorState | None = None
     selected: Target | None = None
+    debug: dict[str, object] = field(default_factory=dict)

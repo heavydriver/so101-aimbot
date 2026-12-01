@@ -23,6 +23,7 @@ def detect_targets(
     of the distance transform so touching spheres stay separate.
     """
     cfg = config if config is not None else load_config("perception")
+    in_debug = bool(cfg.get("debug", False))
     height, width = frame.shape[:2]
     if height < 16 or width < 16:
         return []
@@ -105,6 +106,7 @@ def detect_cursor(
     image rejects them.
     """
     cfg = config if config is not None else load_config("perception")
+    in_debug = bool(cfg.get("debug", False))
     if not _scene_is_game(frame, cfg):
         return None
 
@@ -136,6 +138,12 @@ def detect_cursor(
     score_min = float(cfg.get("cursor_score_min", 11000))
     valid = (shape >= shape_min) & (compact >= compact_min) & (score >= score_min)
     if not np.any(valid):
+        if(in_debug):
+            return CursorState(x= -1, y= -1, debug={
+                "max shape": f"{shape.max():.2f}",
+                "max compact": f"{compact.max():.2f}",
+                "max score": f"{score.max():.2f}"
+            })
         return None
 
     masked = np.where(valid, score, 0.0)

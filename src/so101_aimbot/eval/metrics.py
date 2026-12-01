@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-
 @dataclass(slots=True)
 class SessionMetrics:
     """Accumulated stats comparable to AimCrane's post-round summary."""
 
+    session_id: int = 0
+    session_start: float = 0.0
+    
     score: int = 0
     hits: int = 0
     misses: int = 0

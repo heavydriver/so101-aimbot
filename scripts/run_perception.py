@@ -8,11 +8,12 @@ import numpy as np
 from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline
 from so101_aimbot.types import PerceptionResult
-
+from so101_aimbot.eval.session import SessionInfo
 
 def main() -> None:
     pipeline = Pipeline(actuate=False)
     cam = Camera()
+    session_info = SessionInfo(session_type="run_perception")
     try:
         while True:
             frame = cam.read()
@@ -47,6 +48,9 @@ def _draw_result(frame: np.ndarray, result: PerceptionResult) -> np.ndarray:
     label = f"targets {len(result.targets)}"
     if result.cursor is not None:
         label += f"  cursor ({result.cursor.x:.0f}, {result.cursor.y:.0f})"
+        if(result.cursor.debug):
+            for key, value in result.cursor.debug.items():
+                cv2.putText(view, f" {key} {value}", (12, 48 + 20 * list(result.cursor.debug.keys()).index(key)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
     cv2.putText(
         view, label, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2
     )

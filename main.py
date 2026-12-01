@@ -15,6 +15,7 @@ from so101_aimbot.config import load_config
 from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline, Snapshot
+from so101_aimbot.eval import SessionMetrics
 
 WINDOW_NAME = "SO-101 Aimbot"
 
