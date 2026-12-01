@@ -48,6 +48,13 @@ class MouseController:
         motion = dict(self.config.get("motion", {}))
         self.dt_s = float(motion.get("dt_s", 0.01))
         self.limits = JointLimits.from_config(motion)
+        self.virtual_click = bool(self.config.get("virtual_click", False))
+        self._virtual_mouse: Any | None = None
+        if self.virtual_click:
+            from pynput.mouse import Button, Controller
+
+            self._virtual_mouse = Controller()
+            self._virtual_button = Button.left
 
     def connect(self) -> None:
         if not self.arm.connected:
@@ -113,6 +120,10 @@ class MouseController:
         self._move_to(self.home_xyz_mm)
 
     def click(self) -> None:
+        if self.virtual_click:
+            assert self._virtual_mouse is not None
+            self._virtual_mouse.click(self._virtual_button)
+            return
         self.arm.click()
 
     def _move_to(

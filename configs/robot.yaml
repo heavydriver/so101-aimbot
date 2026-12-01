@@ -29,6 +29,8 @@ motion:
   - 720.0
   - 1080.0
   - 1080.0
+# true = pynput left click instead of the gripper motor
+virtual_click: true
 gripper:
   open: 10.0
   closed: 4.3

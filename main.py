@@ -8,12 +8,26 @@ os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 import cv2
 
+from pynput import keyboard
+
 from so101_aimbot.config import load_config
 from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline
 
 WINDOW_NAME = "SO-101 Aimbot"
+
+
+def wait_for_enter() -> None:
+    print("Robot homed. Press Enter to start...")
+
+    def on_press(key: keyboard.Key | keyboard.KeyCode | None) -> bool | None:
+        if key == keyboard.Key.enter:
+            return False
+        return None
+
+    with keyboard.Listener(on_press=on_press) as listener:
+        listener.join()
 
 
 def main() -> None:
@@ -25,6 +39,7 @@ def main() -> None:
     try:
         mouse.connect()
         arm.home()
+        wait_for_enter()
         camera = Camera()
         pipeline = Pipeline(
             mouse=mouse,
