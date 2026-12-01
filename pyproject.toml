@@ -9,7 +9,8 @@ dependencies = [
     "opencv-python>=5.0.0",
     "pyyaml>=6.0",
     "ruckig>=0.19.4",
-    "numpy>=2.0,<2.3"
+    "numpy>=2.0,<2.3",
+    "opencv-contrib-python>=5.1.0.95,<6",
 ]
 
 [build-system]

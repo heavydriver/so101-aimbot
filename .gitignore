@@ -7,6 +7,9 @@ wheels/
 *.egg-info
 .pytest_cache/
 
+# Runtime files
+/assets/runtime
+
 # Virtual environments
 .venv
 .pixi
@@ -24,3 +27,5 @@ outputs/
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+
+*.lock
