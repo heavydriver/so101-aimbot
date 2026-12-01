@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -48,6 +49,10 @@ class MouseController:
         motion = dict(self.config.get("motion", {}))
         self.dt_s = float(motion.get("dt_s", 0.01))
         self.limits = JointLimits.from_config(motion)
+        # Seconds spent streaming trajectories and waiting to settle during
+        # the most recent move_polar / move_xy_mm call.
+        self.last_traj_s = 0.0
+        self.last_settle_s = 0.0
         self.virtual_click = bool(self.config.get("virtual_click", False))
         self._virtual_mouse: Any | None = None
         if self.virtual_click:
@@ -76,6 +81,13 @@ class MouseController:
         delta = self.current_xyz_mm() - self.home_xyz_mm
         return float(delta[0]), float(delta[1])
 
+    def commanded_xyz_mm(self) -> np.ndarray:
+        return self.kinematics.forward(self.arm.commanded_arm[:4]).position_mm
+
+    def commanded_pad_xy_mm(self) -> tuple[float, float]:
+        delta = self.commanded_xyz_mm() - self.home_xyz_mm
+        return float(delta[0]), float(delta[1])
+
     def move_xy_mm(self, dx_mm: float, dy_mm: float) -> None:
         distance = math.hypot(dx_mm, dy_mm)
         direction = math.degrees(math.atan2(dy_mm, dx_mm))
@@ -87,9 +99,14 @@ class MouseController:
         if remaining < 0.0:
             raise ValueError("distance_mm must be non-negative")
 
+        self.last_traj_s = 0.0
+        self.last_settle_s = 0.0
         resets = 0
         while remaining > self.position_tolerance_mm:
-            x_mm, y_mm = self.current_pad_xy_mm()
+            # Plan from the servo goals, not the measured joints: the servos
+            # stop short of their goal, and re-planning from where they
+            # stopped would swallow any delta smaller than that error.
+            x_mm, y_mm = self.commanded_pad_xy_mm()
             available = ray_to_disk_boundary_mm(
                 (x_mm, y_mm), direction_deg, self.max_radius_mm
             )
@@ -113,11 +130,12 @@ class MouseController:
 
     def go_home(self) -> None:
         """Lift, move above home, then drop onto home."""
-        current = self.current_xyz_mm()
+        current = self.commanded_xyz_mm()
         lift_z = self.contact_z_mm + self.lift_mm
         self._move_to([current[0], current[1], lift_z])
         self._move_to([self.home_xyz_mm[0], self.home_xyz_mm[1], lift_z])
         self._move_to(self.home_xyz_mm)
+        self.arm.resync_from_present()
 
     def click(self, *, on_pressed: Callable[[], None] | None = None) -> None:
         if self.virtual_click:
@@ -138,7 +156,7 @@ class MouseController:
         if relative_to_home:
             target[:2] += self.home_xyz_mm[:2]
 
-        current_arm = self.arm.read_arm()
+        current_arm = self.arm.commanded_arm
         target_active = self.kinematics.inverse(
             target,
             initial_deg=current_arm[:4],
@@ -148,6 +166,7 @@ class MouseController:
         def command(active_deg: list[float]) -> None:
             self.arm.move_arm([*active_deg, self.wrist_roll_deg])
 
+        started = time.perf_counter()
         run_joint_trajectory(
             dt_s=self.dt_s,
             current_deg=current_arm[:4],
@@ -156,8 +175,10 @@ class MouseController:
             on_sample=command,
             realtime=not self.arm.dry_run,
         )
+        streamed = time.perf_counter()
         self.arm.wait_until_settled()
-        self.arm.resync_from_present()
+        self.last_traj_s += streamed - started
+        self.last_settle_s += time.perf_counter() - streamed
 
 
 def execute_mouse_command(arm: ArmController, command: MouseCommand) -> None:

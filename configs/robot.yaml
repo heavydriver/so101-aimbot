@@ -10,25 +10,36 @@ home_arm_deg:
 - -79.91208791208791
 - 0.4835164835164835
 max_radius_mm: 120.0
-lift_mm: 50.0
-position_tolerance_mm: 0.005
+lift_mm: 15.0
+position_tolerance_mm: 0.1
+# Servo position-loop gains written at connect (LeRobot defaults: P=16, D=32).
+# Higher P cuts the steady-state error; lower it if the arm buzzes.
+servo_p_coefficient: 32
+servo_d_coefficient: 32
+# Settled = every joint changes by at most settle_vel_tol_deg between polls,
+# settle_stable_reads polls in a row. Tolerance is per poll, so it must shrink
+# with the poll period (0.15 deg / 10 ms = 15 deg/s). Keep it above the servo
+# step (0.088 deg) or read noise can stop the arm from ever counting as settled.
+settle_poll_s: 0.01
+settle_stable_reads: 3
+settle_vel_tol_deg: 0.15
 motion:
   dt_s: 0.01
   max_velocity_deg_s:
-  - 60.0
-  - 60.0
-  - 90.0
-  - 90.0
+  - 200.0
+  - 200.0
+  - 250.0
+  - 250.0
   max_acceleration_deg_s2:
-  - 180.0
-  - 180.0
-  - 270.0
-  - 270.0
+  - 1500.0
+  - 1500.0
+  - 2000.0
+  - 2000.0
   max_jerk_deg_s3:
-  - 720.0
-  - 720.0
-  - 1080.0
-  - 1080.0
+  - 15000.0
+  - 15000.0
+  - 20000.0
+  - 20000.0
 # true = pynput left click instead of the gripper motor
 virtual_click: true
 gripper:

@@ -102,6 +102,8 @@ class ArmController:
             use_degrees=True,
             cameras={},
             calibration_dir=Path(cal_dir) if cal_dir else None,
+            position_p_coefficient=int(self._cfg.get("servo_p_coefficient", 16)),
+            position_d_coefficient=int(self._cfg.get("servo_d_coefficient", 32)),
         )
         self._robot = SO101Follower(config)
         self._robot.connect(calibrate=calibrate)

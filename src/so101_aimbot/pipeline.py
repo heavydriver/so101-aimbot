@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 
@@ -32,7 +33,13 @@ from so101_aimbot.perception.detect import (
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 from so101_aimbot.perception.select import select_nearest_target
 from so101_aimbot.planning.trajectory import plan_mouse_command
-from so101_aimbot.types import FrameBundle, MouseCommand, PerceptionResult
+from so101_aimbot.types import (
+    CursorState,
+    FrameBundle,
+    MouseCommand,
+    PerceptionResult,
+    Target,
+)
 
 CLICK_TOLERANCE_MM = 2.0
 
@@ -65,6 +72,33 @@ class Snapshot:
     frame: NDArray[np.uint8]
     on_target: bool
     perception: PerceptionResult | None = None
+
+
+@dataclass(slots=True)
+class RunStats:
+    """Counters and timing totals the control thread reports on exit."""
+
+    started_at: float = dataclasses.field(default_factory=time.perf_counter)
+    clicks: int = 0
+    center_clicks: int = 0
+    moves: int = 0
+    suspect_misclicks: int = 0
+    latency_s: float = 0.0
+    traj_s: float = 0.0
+    settle_s: float = 0.0
+
+    def summary(self) -> str:
+        elapsed = time.perf_counter() - self.started_at
+        moves = max(self.moves, 1)
+        return (
+            f"[stats] {elapsed:.1f}s  clicks={self.clicks} "
+            f"({self.clicks / max(elapsed, 1e-9):.2f}/s, center={self.center_clicks}, "
+            f"suspect misses={self.suspect_misclicks})  "
+            f"moves={self.moves} ({self.moves / max(self.clicks, 1):.2f}/click)  "
+            f"avg per move: frame age={1e3 * self.latency_s / moves:.0f}ms "
+            f"traj={1e3 * self.traj_s / moves:.0f}ms "
+            f"settle={1e3 * self.settle_s / moves:.0f}ms"
+        )
 
 
 class SharedState:
@@ -181,11 +215,32 @@ class Pipeline:
                 warped = warp_game_region(frame, self._corners, size=size)
                 work = warped
 
-        targets = detect_targets(work, config=self.perception_config)
-        if self.perception_config.get("cursor_mode", "detect") == "center":
-            cursor = center_cursor(work, config=self.perception_config)
+        cfg = self.perception_config
+        scale = float(cfg.get("detect_scale", 1.0))
+        small = work
+        if 0.0 < scale < 1.0:
+            small = cv2.resize(work, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        sx = work.shape[1] / small.shape[1]
+        sy = work.shape[0] / small.shape[0]
+
+        offset_x = float(cfg.get("target_offset_x", 0.0))
+        offset_y = float(cfg.get("target_offset_y", 0.0))
+        targets = [
+            Target(
+                x=t.x * sx + offset_x,
+                y=t.y * sy + offset_y,
+                confidence=t.confidence,
+                radius_px=t.radius_px * sy,
+            )
+            for t in detect_targets(small, config=cfg)
+        ]
+        cursor: CursorState | None
+        if cfg.get("cursor_mode", "detect") == "center":
+            cursor = center_cursor(work, config=cfg)
         else:
-            cursor = detect_cursor(work, config=self.perception_config)
+            cursor = detect_cursor(small, config=cfg)
+            if cursor is not None:
+                cursor = CursorState(x=cursor.x * sx, y=cursor.y * sy)
         selected = select_nearest_target(targets, cursor)
         return (
             FrameBundle(raw=frame, warped=warped),
@@ -333,78 +388,132 @@ class PerceptionWorker(threading.Thread):
 
 
 class ControlWorker(threading.Thread):
-    """Owns the arm: click when on target, otherwise move toward the next one."""
+    """Owns the arm and handles one target at a time.
+
+    For each target: move toward it, then make up to ``max_corrections``
+    correction moves (each planned from a fresh frame) until the crosshair is
+    on it, then click, then pick the next target.
+    """
 
     def __init__(self, pipeline: Pipeline) -> None:
         super().__init__(name="control", daemon=True)
         self.pipeline = pipeline
-        self.post_click_settle_s = float(
-            pipeline.perception_config.get("post_click_settle_s", 0.0)
-        )
+        cfg = pipeline.perception_config
+        # Display latency: frames grabbed sooner than this after the arm stops
+        # can still show the cursor where it was mid-move.
+        self.frame_delay_s = float(cfg.get("frame_delay_s", 0.03))
+        self.max_corrections = int(cfg.get("max_corrections", 2))
         self._min_seq = 0
         self._just_clicked = False
+        self.stats = RunStats()
 
     def run(self) -> None:
+        self.stats = RunStats()
         try:
             while not self.pipeline.shared.stop.is_set():
                 self._step()
         except BaseException as error:  # noqa: BLE001
             self.pipeline.shared.fail(error)
+        finally:
+            print(self.stats.summary())
 
     def _step(self) -> None:
-        shared = self.pipeline.shared
-        snap = shared.wait_for(after=shared.motion_done_at, min_seq=self._min_seq)
+        # Right after a click the hit sphere can still be on screen, so the
+        # quick center check would click it again.
+        snap = self._look(allow_quick=not self._just_clicked)
         if snap is None:
             return
-
-        click_ready = (
-            not self._just_clicked
-            and snap.captured_at >= shared.last_click_at + self.post_click_settle_s
-        )
-        if snap.on_target and click_ready:
-            self._min_seq = snap.seq + 1
-            self.pipeline.execute(
-                MouseCommand(dx=0.0, dy=0.0, click=True),
-                on_pressed=self._on_pressed,
-            )
-            print("click (center on target)")
+        if snap.on_target and not self._just_clicked:
+            self._click("center on target")
             return
 
-        full = snap
-        if full.perception is None:
-            full = shared.wait_for(
-                after=shared.motion_done_at, min_seq=snap.seq, full=True
-            )
-            if full is None:
-                return
-        self._min_seq = full.seq + 1
-
-        perception = full.perception
+        perception = snap.perception
         assert perception is not None
         if self._just_clicked:
-            # The sphere that was just clicked can still be on screen for a
-            # frame; never re-target it.
             self._just_clicked = False
-            perception = _without_center_targets(perception)
+            filtered = _without_center_targets(perception)
+            if len(filtered.targets) < len(perception.targets):
+                self.stats.suspect_misclicks += 1
+            perception = filtered
 
         command = self.pipeline.plan_perception(perception)
         if command is None:
             return
+        self._move(command, perception, snap, label="target")
 
+        for _ in range(self.max_corrections):
+            if command.click:
+                break
+            snap = self._look(allow_quick=True)
+            if snap is None:
+                return
+            if snap.on_target:
+                break
+            assert snap.perception is not None
+            command = self.pipeline.plan_perception(snap.perception)
+            if command is None:
+                # The target vanished (timed out or was hit); start over.
+                return
+            self._move(command, snap.perception, snap, label="  correct")
+
+        self._click("after move")
+
+    def _look(self, *, allow_quick: bool) -> Snapshot | None:
+        """Wait for a frame grabbed after the arm settled and the display caught up.
+
+        Returns the quick snapshot when ``allow_quick`` and it is on target,
+        otherwise waits for full detection of that frame or a later one.
+        """
+        shared = self.pipeline.shared
+        after = shared.motion_done_at + self.frame_delay_s
+        snap = shared.wait_for(after=after, min_seq=self._min_seq)
+        if snap is None:
+            return None
+        if not (allow_quick and snap.on_target) and snap.perception is None:
+            snap = shared.wait_for(after=after, min_seq=snap.seq, full=True)
+            if snap is None:
+                return None
+        self._min_seq = snap.seq + 1
+        return snap
+
+    def _move(
+        self,
+        command: MouseCommand,
+        perception: PerceptionResult,
+        snap: Snapshot,
+        *,
+        label: str,
+    ) -> None:
         cursor = perception.cursor
         target = perception.selected
         assert cursor is not None and target is not None
+        latency_s = time.perf_counter() - snap.captured_at
         print(
-            "target "
+            f"{label} "
             f"px=({target.x - cursor.x:+.1f}, {target.y - cursor.y:+.1f}) "
             f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
-            + (" click" if command.click else "")
+            f"  age={1e3 * latency_s:.0f}ms"
         )
+        self.pipeline.execute(MouseCommand(dx=command.dx, dy=command.dy))
+        shared = self.pipeline.shared
+        shared.motion_done_at = time.perf_counter()
+        shared.kick.set()
+        mouse = self.pipeline.mouse
+        if self.pipeline.actuate and mouse is not None:
+            self.stats.moves += 1
+            self.stats.latency_s += latency_s
+            self.stats.traj_s += mouse.last_traj_s
+            self.stats.settle_s += mouse.last_settle_s
 
-        self.pipeline.execute(command, on_pressed=self._on_pressed)
-        if not command.click:
-            shared.motion_done_at = time.perf_counter()
-            shared.kick.set()
+    def _click(self, reason: str) -> None:
+        self.pipeline.execute(
+            MouseCommand(dx=0.0, dy=0.0, click=True),
+            on_pressed=self._on_pressed,
+        )
+        self.stats.clicks += 1
+        if reason == "center on target":
+            self.stats.center_clicks += 1
+        print(f"click ({reason})")
 
     def _on_pressed(self) -> None:
         shared = self.pipeline.shared

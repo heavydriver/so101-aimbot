@@ -84,8 +84,8 @@ def detect_targets(
     expected = max(max_radius, 1.0)
     return [
         Target(
-            x=x+2,
-            y=y-20,
+            x=x,
+            y=y,
             confidence=float(np.clip(radius / expected, 0.0, 1.0)),
             radius_px=radius * radius_scale,
         )
@@ -189,8 +189,9 @@ def center_on_target(
 
 def _scene_is_game(frame: NDArray[np.uint8], cfg: dict[str, Any]) -> bool:
     """Gridshot's view is a dark grid. The bright results page is not."""
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    return float(np.median(hsv[:, :, 2])) <= float(cfg.get("max_scene_value", 165))
+    # HSV value is the max of B, G and R; a sparse grid is plenty for a median.
+    value = frame[::8, ::8].max(axis=2)
+    return float(np.median(value)) <= float(cfg.get("max_scene_value", 165))
 
 
 def _plus_response(
