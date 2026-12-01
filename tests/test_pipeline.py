@@ -17,8 +17,10 @@ class FakeMouse:
     def move_xy_mm(self, dx_mm: float, dy_mm: float) -> None:
         self.events.append(("move", dx_mm, dy_mm))
 
-    def click(self) -> None:
+    def click(self, *, on_pressed: object = None) -> None:
         self.events.append(("click",))
+        if callable(on_pressed):
+            on_pressed()
 
 
 def test_run_once_moves_in_planned_direction_without_early_click(

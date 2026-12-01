@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -119,12 +119,14 @@ class MouseController:
         self._move_to([self.home_xyz_mm[0], self.home_xyz_mm[1], lift_z])
         self._move_to(self.home_xyz_mm)
 
-    def click(self) -> None:
+    def click(self, *, on_pressed: Callable[[], None] | None = None) -> None:
         if self.virtual_click:
             assert self._virtual_mouse is not None
             self._virtual_mouse.click(self._virtual_button)
+            if on_pressed is not None:
+                on_pressed()
             return
-        self.arm.click()
+        self.arm.click(on_pressed=on_pressed)
 
     def _move_to(
         self,

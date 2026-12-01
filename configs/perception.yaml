@@ -47,3 +47,17 @@ cursor_score_min: 11000
 cursor_top_ignore_px: 40
 
 click_threshold_px: 12.0
+
+# "center": the crosshair is fixed at the frame center (plus offset), so the
+# crosshair search is skipped. "detect": search the frame with detect_cursor.
+cursor_mode: center
+cursor_offset_x: 0.0
+cursor_offset_y: 0.0
+# Fast on-target check: fraction of purple pixels in a square of this half
+# size (at reference_height) around the crosshair. Kept low so the crosshair
+# on a sphere's edge (part purple, part background) still clicks.
+center_check_half_px: 12
+center_check_min_fraction: 0.1
+# Ignore on-target checks on frames captured sooner than this after a click,
+# so a sphere still on screen from display latency is not clicked twice.
+post_click_settle_s: 0.0

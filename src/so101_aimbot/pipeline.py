@@ -1,9 +1,21 @@
-"""Synchronous perception → planning → mouse-control pipeline."""
+"""Threaded perception / mouse-control pipeline.
+
+A perception thread grabs frames as fast as it can. For each frame it first
+publishes a cheap "is the crosshair on purple" check, then the full target
+detection. A control thread consumes only frames captured after the arm last
+stopped moving: an on-target frame is clicked immediately, anything else is
+planned and moved toward. The click press and every settled move wake the
+perception thread so the next frame is grabbed right away.
+"""
 
 from __future__ import annotations
 
+import dataclasses
+import math
+import threading
+import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,11 +23,24 @@ from numpy.typing import NDArray
 from so101_aimbot.config import load_config
 from so101_aimbot.control.arm import ArmController
 from so101_aimbot.control.mouse import MouseController
-from so101_aimbot.perception.detect import detect_cursor, detect_targets
+from so101_aimbot.perception.detect import (
+    center_cursor,
+    center_on_target,
+    detect_cursor,
+    detect_targets,
+)
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 from so101_aimbot.perception.select import select_nearest_target
 from so101_aimbot.planning.trajectory import plan_mouse_command
 from so101_aimbot.types import FrameBundle, MouseCommand, PerceptionResult
+
+CLICK_TOLERANCE_MM = 2.0
+
+
+class FrameSource(Protocol):
+    def read_latest(self, *, drain: int = ...) -> NDArray[np.uint8]: ...
+
+    def release(self) -> None: ...
 
 
 @dataclass(slots=True)
@@ -27,12 +52,88 @@ class PipelineStep:
     command: MouseCommand | None
 
 
-class Pipeline:
-    """Process exactly one target at a time.
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    """One captured frame and what perception has learned about it so far.
 
-    ``run_once`` does not return until the mouse move has settled and the click
-    has completed. The caller can therefore safely capture a fresh frame as
-    soon as it returns.
+    The quick on-target result is published first with ``perception=None``;
+    the same ``seq`` is republished once full detection finishes.
+    """
+
+    seq: int
+    captured_at: float
+    frame: NDArray[np.uint8]
+    on_target: bool
+    perception: PerceptionResult | None = None
+
+
+class SharedState:
+    """Latest snapshot plus the timing marks both workers coordinate on."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._latest: Snapshot | None = None
+        self.kick = threading.Event()
+        self.stop = threading.Event()
+        self.motion_done_at = 0.0
+        self.last_click_at = -math.inf
+        self.error: BaseException | None = None
+
+    def publish(self, snapshot: Snapshot) -> None:
+        with self._cond:
+            self._latest = snapshot
+            self._cond.notify_all()
+
+    def latest(self) -> Snapshot | None:
+        with self._cond:
+            return self._latest
+
+    def wait_for(
+        self,
+        *,
+        after: float,
+        min_seq: int = 0,
+        full: bool = False,
+        timeout: float | None = None,
+    ) -> Snapshot | None:
+        """Block until a snapshot captured at or after ``after`` is available.
+
+        Returns None on stop or timeout.
+        """
+        deadline = None if timeout is None else time.perf_counter() + timeout
+        with self._cond:
+            while not self.stop.is_set():
+                snap = self._latest
+                if (
+                    snap is not None
+                    and snap.captured_at >= after
+                    and snap.seq >= min_seq
+                    and (not full or snap.perception is not None)
+                ):
+                    return snap
+                wait_s = 0.1
+                if deadline is not None:
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0.0:
+                        return None
+                    wait_s = min(wait_s, remaining)
+                self._cond.wait(wait_s)
+        return None
+
+    def fail(self, error: BaseException) -> None:
+        if self.error is None:
+            self.error = error
+        self.stop.set()
+        self.kick.set()
+        with self._cond:
+            self._cond.notify_all()
+
+
+class Pipeline:
+    """Perceive targets and drive the mouse toward them.
+
+    ``start`` runs perception and control on separate threads. ``run_once``
+    is the synchronous one-frame helper used by tests and offline scripts.
     """
 
     def __init__(
@@ -59,9 +160,13 @@ class Pipeline:
             raise ValueError("actuate=True requires a mouse controller or arm")
 
         self._corners: NDArray[np.float32] | None = None
+        self.shared = SharedState()
+        self._threads: list[threading.Thread] = []
+
+    # ------------------------------------------------------------------ perception
 
     def perceive(self, frame: NDArray[np.uint8]) -> tuple[FrameBundle, PerceptionResult]:
-        """Detect the cursor and targets, then choose the nearest target."""
+        """Detect targets, locate the cursor, then choose the nearest target."""
         warp = bool(self.perception_config.get("perspective_warp", True))
         warped: NDArray[np.uint8] | None = None
         work = frame
@@ -77,24 +182,49 @@ class Pipeline:
                 work = warped
 
         targets = detect_targets(work, config=self.perception_config)
-        cursor = detect_cursor(work, config=self.perception_config)
+        if self.perception_config.get("cursor_mode", "detect") == "center":
+            cursor = center_cursor(work, config=self.perception_config)
+        else:
+            cursor = detect_cursor(work, config=self.perception_config)
         selected = select_nearest_target(targets, cursor)
         return (
             FrameBundle(raw=frame, warped=warped),
             PerceptionResult(targets=targets, cursor=cursor, selected=selected),
         )
 
+    def quick_on_target(self, frame: NDArray[np.uint8]) -> bool:
+        """Cheap center-patch check; only valid when the cursor is the center."""
+        if self.perception_config.get("cursor_mode", "detect") != "center":
+            return False
+        if bool(self.perception_config.get("perspective_warp", True)):
+            return False
+        return center_on_target(frame, config=self.perception_config)
+
+    # ------------------------------------------------------------------ planning
+
     @staticmethod
     def plan_perception(perception: PerceptionResult) -> MouseCommand | None:
         """Convert target-minus-cursor pixels into mouse-pad millimetres."""
-        return plan_mouse_command(perception.cursor, perception.selected)
+        command = plan_mouse_command(perception.cursor, perception.selected)
+        if command is not None and (
+            abs(command.dx) <= CLICK_TOLERANCE_MM and abs(command.dy) <= CLICK_TOLERANCE_MM
+        ):
+            command.click = True
+        return command
 
     def plan(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
         """Plan from a frame without moving the robot."""
         _, perception = self.perceive(frame)
         return self.plan_perception(perception)
 
-    def execute(self, command: MouseCommand) -> None:
+    # ------------------------------------------------------------------ control
+
+    def execute(
+        self,
+        command: MouseCommand,
+        *,
+        on_pressed: Callable[[], None] | None = None,
+    ) -> None:
         """Move, wait for the controller to settle, and then click."""
         if not self.actuate:
             return
@@ -108,19 +238,194 @@ class Pipeline:
 
         # This is deliberately after the blocking move.
         if command.click:
-            self.mouse.click()
+            self.mouse.click(on_pressed=on_pressed)
 
     def run_once(self, frame: NDArray[np.uint8]) -> PipelineStep:
         """Process and, when enabled, execute one target from one frame."""
         frames, perception = self.perceive(frame)
         command = self.plan_perception(perception)
         if command is not None:
-            if abs(command.dx) <= 3.5 and abs(command.dy) <= 3.5:
-                command.click = True
-            
             self.execute(command)
         return PipelineStep(frames=frames, perception=perception, command=command)
 
     def tick(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
         """Compatibility wrapper returning only the generated command."""
         return self.run_once(frame).command
+
+    # ------------------------------------------------------------------ threads
+
+    def start(self, camera_factory: Callable[[], FrameSource]) -> None:
+        """Start the perception and control threads.
+
+        The camera is built inside the perception thread because display
+        capture handles are thread-local.
+        """
+        if self._threads:
+            raise RuntimeError("Pipeline already started")
+        self.shared = SharedState()
+        self._threads = [
+            PerceptionWorker(self, camera_factory),
+            ControlWorker(self),
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def stop(self) -> None:
+        self.shared.stop.set()
+        self.shared.kick.set()
+
+    def join(self, timeout: float | None = None) -> None:
+        deadline = None if timeout is None else time.perf_counter() + timeout
+        for thread in self._threads:
+            remaining = None if deadline is None else max(0.0, deadline - time.perf_counter())
+            thread.join(remaining)
+        self._threads = []
+
+    @property
+    def running(self) -> bool:
+        return bool(self._threads) and not self.shared.stop.is_set()
+
+    def latest(self) -> Snapshot | None:
+        return self.shared.latest()
+
+    def raise_if_failed(self) -> None:
+        if self.shared.error is not None:
+            raise self.shared.error
+
+
+class PerceptionWorker(threading.Thread):
+    """Free-running frame grab, quick center check, then full detection."""
+
+    def __init__(self, pipeline: Pipeline, camera_factory: Callable[[], FrameSource]) -> None:
+        super().__init__(name="perception", daemon=True)
+        self.pipeline = pipeline
+        self.camera_factory = camera_factory
+
+    def run(self) -> None:
+        shared = self.pipeline.shared
+        camera: FrameSource | None = None
+        try:
+            camera = self.camera_factory()
+            seq = 0
+            while not shared.stop.is_set():
+                shared.kick.clear()
+                captured_at = time.perf_counter()
+                frame = camera.read_latest(drain=1)
+                seq += 1
+                snap = Snapshot(
+                    seq=seq,
+                    captured_at=captured_at,
+                    frame=frame,
+                    on_target=self.pipeline.quick_on_target(frame),
+                )
+                shared.publish(snap)
+                if shared.kick.is_set():
+                    # The arm finished moving or clicked after this frame was
+                    # grabbed, so full detection on it would be stale.
+                    continue
+                _, perception = self.pipeline.perceive(frame)
+                shared.publish(dataclasses.replace(snap, perception=perception))
+        except BaseException as error:  # noqa: BLE001
+            shared.fail(error)
+        finally:
+            if camera is not None:
+                camera.release()
+
+
+class ControlWorker(threading.Thread):
+    """Owns the arm: click when on target, otherwise move toward the next one."""
+
+    def __init__(self, pipeline: Pipeline) -> None:
+        super().__init__(name="control", daemon=True)
+        self.pipeline = pipeline
+        self.post_click_settle_s = float(
+            pipeline.perception_config.get("post_click_settle_s", 0.0)
+        )
+        self._min_seq = 0
+        self._just_clicked = False
+
+    def run(self) -> None:
+        try:
+            while not self.pipeline.shared.stop.is_set():
+                self._step()
+        except BaseException as error:  # noqa: BLE001
+            self.pipeline.shared.fail(error)
+
+    def _step(self) -> None:
+        shared = self.pipeline.shared
+        snap = shared.wait_for(after=shared.motion_done_at, min_seq=self._min_seq)
+        if snap is None:
+            return
+
+        click_ready = (
+            not self._just_clicked
+            and snap.captured_at >= shared.last_click_at + self.post_click_settle_s
+        )
+        if snap.on_target and click_ready:
+            self._min_seq = snap.seq + 1
+            self.pipeline.execute(
+                MouseCommand(dx=0.0, dy=0.0, click=True),
+                on_pressed=self._on_pressed,
+            )
+            print("click (center on target)")
+            return
+
+        full = snap
+        if full.perception is None:
+            full = shared.wait_for(
+                after=shared.motion_done_at, min_seq=snap.seq, full=True
+            )
+            if full is None:
+                return
+        self._min_seq = full.seq + 1
+
+        perception = full.perception
+        assert perception is not None
+        if self._just_clicked:
+            # The sphere that was just clicked can still be on screen for a
+            # frame; never re-target it.
+            self._just_clicked = False
+            perception = _without_center_targets(perception)
+
+        command = self.pipeline.plan_perception(perception)
+        if command is None:
+            return
+
+        cursor = perception.cursor
+        target = perception.selected
+        assert cursor is not None and target is not None
+        print(
+            "target "
+            f"px=({target.x - cursor.x:+.1f}, {target.y - cursor.y:+.1f}) "
+            f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
+            + (" click" if command.click else "")
+        )
+
+        self.pipeline.execute(command, on_pressed=self._on_pressed)
+        if not command.click:
+            shared.motion_done_at = time.perf_counter()
+            shared.kick.set()
+
+    def _on_pressed(self) -> None:
+        shared = self.pipeline.shared
+        now = time.perf_counter()
+        shared.last_click_at = now
+        shared.motion_done_at = now
+        self._just_clicked = True
+        shared.kick.set()
+
+
+def _without_center_targets(perception: PerceptionResult) -> PerceptionResult:
+    cursor = perception.cursor
+    if cursor is None:
+        return perception
+    targets = [
+        target
+        for target in perception.targets
+        if math.hypot(target.x - cursor.x, target.y - cursor.y) > target.radius_px
+    ]
+    return PerceptionResult(
+        targets=targets,
+        cursor=cursor,
+        selected=select_nearest_target(targets, cursor),
+    )
