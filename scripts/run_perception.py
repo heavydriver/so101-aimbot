@@ -31,6 +31,7 @@ def main() -> None:
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
     finally:
+        session_info.end_session()
         cam.release()
         cv2.destroyAllWindows()
 

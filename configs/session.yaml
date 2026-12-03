@@ -1,0 +1,4 @@
+# Log levels
+log_trace: false
+log_debug: true
+log_info: true

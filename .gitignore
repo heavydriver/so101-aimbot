@@ -29,3 +29,4 @@ outputs/
 !.pixi/config.toml
 
 *.lock
+pixi.lock

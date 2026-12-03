@@ -1,4 +1,5 @@
 # Tuned on a camera recording of a monitor running Gridshot (see clips/).
+# Target sizes and the crosshair kernel are in pixel units at reference_height.
 # Set perspective_warp to false to detect on the original frame (for example a
 # display capture) instead of the flattened game region. Cursor pixels from
 # either frame convert to mouse millimetres with configs/mouse.yaml; warp size
@@ -15,14 +16,21 @@ screen_max_value: 130
 screen_min_area_ratio: 0.25
 
 # Optional manual corners in raw camera pixels, ordered TL, TR, BR, BL.
-game_corners:
-  - [0, 0]
-  - [1280, 0]
-  - [1280, 720]
-  - [0, 720]
+# game_corners:
+#   - [146, 51]
+#   - [1825, 61]
+#   - [1879, 988]
+#   - [132, 1049]
 
-target_hsv_lower: [16, 100, 100]
-target_hsv_upper: [16, 255, 255]
+# Detection runs on the frame resized by this factor (1.0 = full size); results
+# are scaled back to full-size pixels. Size thresholds follow reference_height.
+detect_scale: 0.5
+# Aim-point offset from the detected sphere core, in full-size frame pixels.
+target_offset_x: 2.0
+target_offset_y: -20.0
+
+target_hsv_lower: [128, 40, 70]
+target_hsv_upper: [172, 255, 255]
 blur_ksize: 5
 morph_ksize: 5
 close_ksize: 11
@@ -38,18 +46,18 @@ max_targets: 6
 
 # Crosshair: a compact white plus. Scores are on a whiteness image so purple
 # sphere highlights (high saturation) do not win.
-cursor_sat_max: 200
-cursor_whiteness_min: 40
-cursor_shape_min: 20
-cursor_compact_min: 40
+cursor_sat_max: 50
+cursor_whiteness_min: 140
+cursor_shape_min: 60
+cursor_compact_min: 80
 cursor_score_min: 11000
-cursor_top_ignore_px: 10
+cursor_top_ignore_px: 40
 
 click_threshold_px: 12.0
 
 # "center": the crosshair is fixed at the frame center (plus offset), so the
 # crosshair search is skipped. "detect": search the frame with detect_cursor.
-cursor_mode: center
+cursor_mode: detect
 cursor_offset_x: 0.0
 cursor_offset_y: 0.0
 # Fast on-target check: fraction of purple pixels in a square of this half
@@ -65,22 +73,89 @@ max_corrections: 2
 # so display latency does not show the cursor where it was mid-move.
 frame_delay_s: 0.03
 
-# "center": the crosshair is fixed at the frame center (plus offset), so the
-# crosshair search is skipped. "detect": search the frame with detect_cursor.
-cursor_mode: center
-cursor_offset_x: 0.0
-cursor_offset_y: 0.0
-# Fast on-target check: fraction of purple pixels in a square of this half
-# size (at reference_height) around the crosshair. Too low and the crosshair
-# on a sphere's rim clicks and misses; too high and near-center hits wait for
-# another move.
-center_check_half_px: 12
-center_check_min_fraction: 0.3
-# Per target: move, then up to max_corrections correction moves (each from a
-# fresh frame) until the crosshair is on it, then click.
-max_corrections: 2
-# Only use frames grabbed at least this long after the arm settles or clicks,
-# so display latency does not show the cursor where it was mid-move.
-frame_delay_s: 0.03
-##enables debug output
+# # Tuned on a camera recording of a monitor running Gridshot (see clips/).
+# # Set perspective_warp to false to detect on the original frame (for example a
+# # display capture) instead of the flattened game region. Cursor pixels from
+# # either frame convert to mouse millimetres with configs/mouse.yaml; warp size
+# # is only the flattened image size.
+# perspective_warp: false
+
+# warp_width: 1280
+# warp_height: 720
+# reference_height: 720
+
+# # Monitor is the large dark region against a brighter desk. Raise this if the
+# # screen is clipped; lower it if the bezel or wall gets pulled in.
+# screen_max_value: 130
+# screen_min_area_ratio: 0.25
+
+# # Optional manual corners in raw camera pixels, ordered TL, TR, BR, BL.
+# game_corners:
+#   - [0, 0]
+#   - [1280, 0]
+#   - [1280, 720]
+#   - [0, 720]
+
+# target_hsv_lower: [16, 100, 100]
+# target_hsv_upper: [16, 255, 255]
+# blur_ksize: 5
+# morph_ksize: 5
+# close_ksize: 11
+# # Warped frames brighter than this (median V) are menus, not the grid.
+# max_scene_value: 165
+# min_target_radius_px: 7.0
+# max_target_radius_px: 100.0
+# # Inscribed core radius is smaller than the rendered sphere. 1.6 reaches the rim.
+# target_radius_scale: 1.6
+# min_peak_separation_px: 18.0
+# border_margin_px: 8
+# max_targets: 6
+
+# # Crosshair: a compact white plus. Scores are on a whiteness image so purple
+# # sphere highlights (high saturation) do not win.
+# cursor_sat_max: 200
+# cursor_whiteness_min: 40
+# cursor_shape_min: 20
+# cursor_compact_min: 40
+# cursor_score_min: 11000
+# cursor_top_ignore_px: 10
+
+# click_threshold_px: 12.0
+
+# # "center": the crosshair is fixed at the frame center (plus offset), so the
+# # crosshair search is skipped. "detect": search the frame with detect_cursor.
+# cursor_mode: center
+# cursor_offset_x: 0.0
+# cursor_offset_y: 0.0
+# # Fast on-target check: fraction of purple pixels in a square of this half
+# # size (at reference_height) around the crosshair. Too low and the crosshair
+# # on a sphere's rim clicks and misses; too high and near-center hits wait for
+# # another move.
+# center_check_half_px: 12
+# center_check_min_fraction: 0.3
+# # Per target: move, then up to max_corrections correction moves (each from a
+# # fresh frame) until the crosshair is on it, then click.
+# max_corrections: 2
+# # Only use frames grabbed at least this long after the arm settles or clicks,
+# # so display latency does not show the cursor where it was mid-move.
+# frame_delay_s: 0.03
+
+# # "center": the crosshair is fixed at the frame center (plus offset), so the
+# # crosshair search is skipped. "detect": search the frame with detect_cursor.
+# cursor_mode: center
+# cursor_offset_x: 0.0
+# cursor_offset_y: 0.0
+# # Fast on-target check: fraction of purple pixels in a square of this half
+# # size (at reference_height) around the crosshair. Too low and the crosshair
+# # on a sphere's rim clicks and misses; too high and near-center hits wait for
+# # another move.
+# center_check_half_px: 12
+# center_check_min_fraction: 0.3
+# # Per target: move, then up to max_corrections correction moves (each from a
+# # fresh frame) until the crosshair is on it, then click.
+# max_corrections: 2
+# # Only use frames grabbed at least this long after the arm settles or clicks,
+# # so display latency does not show the cursor where it was mid-move.
+# frame_delay_s: 0.03
+# ##enables debug output
 debug: true

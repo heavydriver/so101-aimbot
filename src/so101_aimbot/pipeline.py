@@ -22,6 +22,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from so101_aimbot.config import load_config
+from so101_aimbot.eval.session import SessionInfo
 from so101_aimbot.control.arm import ArmController
 from so101_aimbot.control.mouse import MouseController
 from so101_aimbot.perception.detect import (
@@ -104,7 +105,8 @@ class RunStats:
 class SharedState:
     """Latest snapshot plus the timing marks both workers coordinate on."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_info: SessionInfo | None = None) -> None:
+        self.session_info = session_info
         self._cond = threading.Condition()
         self._latest: Snapshot | None = None
         self.kick = threading.Event()
@@ -116,6 +118,7 @@ class SharedState:
     def publish(self, snapshot: Snapshot) -> None:
         with self._cond:
             self._latest = snapshot
+            self.session_info
             self._cond.notify_all()
 
     def latest(self) -> Snapshot | None:
@@ -172,6 +175,7 @@ class Pipeline:
 
     def __init__(
         self,
+        session_info: SessionInfo | None = None,
         arm: ArmController | None = None,
         mouse: MouseController | None = None,
         *,
@@ -194,7 +198,7 @@ class Pipeline:
             raise ValueError("actuate=True requires a mouse controller or arm")
 
         self._corners: NDArray[np.float32] | None = None
-        self.shared = SharedState()
+        self.shared = SharedState(session_info=session_info)
         self._threads: list[threading.Thread] = []
 
     # ------------------------------------------------------------------ perception
@@ -415,6 +419,7 @@ class ControlWorker(threading.Thread):
         except BaseException as error:  # noqa: BLE001
             self.pipeline.shared.fail(error)
         finally:
+            self.pipeline.shared.session_info
             print(self.stats.summary())
 
     def _step(self) -> None:

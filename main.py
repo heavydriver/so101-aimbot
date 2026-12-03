@@ -37,8 +37,20 @@ def draw_overlay(snap: Snapshot, config: dict) -> NDArray[np.uint8]:
     height, width = view.shape[:2]
     scale = height / float(config.get("reference_height", 540))
     half = int(round(float(config.get("center_check_half_px", 12)) * scale))
-    cx = int(round(width / 2.0 + float(config.get("cursor_offset_x", 0.0))))
-    cy = int(round(height / 2.0 + float(config.get("cursor_offset_y", 0.0))))
+    if(config.get(cursor_mode := "cursor_mode", "detect") == "detect"):
+        if snap.perception is not None and snap.perception.cursor is not None:
+            cursor = snap.perception.cursor
+            cv2.drawMarker(
+                view,
+                (int(round(cursor.x)), int(round(cursor.y))),
+                (0, 0, 255),
+                cv2.MARKER_CROSS,
+                24,
+                2,
+            )
+    else:
+        cx = int(round(width / 2.0 + float(config.get("cursor_offset_x", 0.0))))
+        cy = int(round(height / 2.0 + float(config.get("cursor_offset_y", 0.0))))
     color = (0, 255, 0) if snap.on_target else (0, 0, 255)
     cv2.rectangle(view, (cx - half, cy - half), (cx + half, cy + half), color, 2)
     if snap.perception is not None and snap.perception.selected is not None:
@@ -58,7 +70,8 @@ def main() -> None:
     arm = ArmController(config=robot_config)
     mouse = MouseController(arm, config=robot_config)
     pipeline: Pipeline | None = None
-
+    session_metrics = SessionMetrics(session_type="run_aimbot")
+    
     try:
         mouse.connect()
         arm.home()

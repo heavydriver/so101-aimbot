@@ -1,7 +1,3 @@
 # Cursor pixels produced by one inch of physical mouse travel.
 # Measured with CPI and in-game sensitivity held fixed.
-# 1 inch of pad travel moves the cursor 800 pixels on both axes.
-# cursor_px_per_inch: 300
-
-cursor_px_per_inch_x: 200
-cursor_px_per_inch_y: 220
+cursor_px_per_inch: 800.0
