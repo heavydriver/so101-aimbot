@@ -14,7 +14,7 @@ def mouse() -> MouseController:
     config = {**load_config("robot"), "dry_run": True, "port": None}
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)
-    controller = MouseController(arm, config=config)
+    controller = MouseController(arm, robot_config=config)
     controller.connect()
     arm.home()
     return controller
@@ -71,7 +71,7 @@ def test_virtual_click_uses_pynput_not_gripper(
     config = {**load_config("robot"), "dry_run": True, "port": None, "virtual_click": True}
     config["motion"] = {**config["motion"], "dt_s": 0.05}
     arm = ArmController(config)
-    controller = MouseController(arm, config=config)
+    controller = MouseController(arm, robot_config=config)
     controller.connect()
 
     clicks: list[object] = []

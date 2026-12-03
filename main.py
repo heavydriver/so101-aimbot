@@ -15,7 +15,7 @@ from so101_aimbot.config import load_config
 from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline, Snapshot
-from so101_aimbot.eval import SessionMetrics
+from so101_aimbot.eval import SessionInfo
 
 WINDOW_NAME = "SO-101 Aimbot"
 
@@ -67,11 +67,16 @@ def draw_overlay(snap: Snapshot, config: dict) -> NDArray[np.uint8]:
 
 def main() -> None:
     robot_config = load_config("robot")
+    mouse_config = load_config("mouse")
     arm = ArmController(config=robot_config)
-    mouse = MouseController(arm, config=robot_config)
+    mouse = MouseController(arm, robot_config=robot_config, mouse_config=mouse_config)
     pipeline: Pipeline | None = None
-    session_metrics = SessionMetrics(session_type="run_aimbot")
-    
+    actuate = not bool(robot_config.get("dry_run"), False);
+    session_type = "run_aimbot"
+    if(not actuate)
+        session_type = "dry_run"
+
+    session_info = SessionInfo(session_type=session_type)
     try:
         mouse.connect()
         arm.home()
@@ -79,7 +84,7 @@ def main() -> None:
         pipeline = Pipeline(
             mouse=mouse,
             robot_config=robot_config,
-            actuate=True,
+            actuate=actuate,
         )
         pipeline.start(camera_factory=Camera)
 
@@ -105,6 +110,7 @@ def main() -> None:
             # the perception thread releases the camera itself.
             pipeline.join(timeout=10.0)
         arm.disconnect()
+        SessionInfo.end_session()
         cv2.destroyAllWindows()
 
 

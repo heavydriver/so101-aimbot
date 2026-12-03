@@ -20,7 +20,7 @@ def main() -> None:
     if args.dry_run:
         cfg.update(dry_run=True, port=None)
     arm = ArmController(cfg)
-    mouse = MouseController(arm, config=cfg)
+    mouse = MouseController(arm, robot_config=cfg)
     mouse.connect()
     try:
         arm.home()

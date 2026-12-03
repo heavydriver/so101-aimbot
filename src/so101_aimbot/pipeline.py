@@ -181,17 +181,14 @@ class Pipeline:
         *,
         perception_config: dict[str, Any] | None = None,
         robot_config: dict[str, Any] | None = None,
+        mouse_config: dict[str, Any] | None = None,
         actuate: bool = False,
     ) -> None:
-        self.perception_config = (
-            perception_config if perception_config is not None else load_config("perception")
-        )
-        self.robot_config = (
-            robot_config if robot_config is not None else load_config("robot")
-        )
+        self.perception_config = perception_config
+        self.robot_config = robot_config 
         self.mouse = mouse
         if self.mouse is None and arm is not None:
-            self.mouse = MouseController(arm, config=self.robot_config)
+            self.mouse = MouseController(arm, robot_config=self.robot_config, mouse_config=self.mouse_config)
 
         self.actuate = bool(actuate)
         if self.actuate and self.mouse is None:
@@ -288,6 +285,7 @@ class Pipeline:
         if not self.actuate:
             return
         if self.mouse is None:
+            if(self.config)
             raise RuntimeError("No mouse controller is configured")
 
         # MouseCommand is already expressed in the controller's pad axes.

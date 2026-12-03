@@ -27,33 +27,35 @@ class MouseController:
         arm: ArmController,
         *,
         kinematics: So101Kinematics | None = None,
-        config: Mapping[str, Any] | None = None,
+        robot_config: Mapping[str, Any] | None = None,
+        mouse_config: Mapping[str, Any] | None = None,
     ) -> None:
         self.arm = arm
-        self.config = dict(config) if config is not None else load_config("robot")
-        self.home_arm_deg = _home_arm(self.config)
+        self.robot_config = dict(robot_config) if robot_config is not None else load_config("robot")
+        self.mouse_config = dict(mouse_config) if mouse_config is not None else load_config("mouse")
+        self.home_arm_deg = _home_arm(self.robot_config)
         self.wrist_roll_deg = self.home_arm_deg[4]
         self.kinematics = kinematics or So101Kinematics(
-            self.config.get("urdf_path", "assets/so101/so101_new_calib.urdf"),
+            self.robot_config.get("urdf_path", "assets/so101/so101_new_calib.urdf"),
             self.home_arm_deg,
-            target_frame=str(self.config.get("target_frame", "gripper_frame_link")),
+            target_frame=str(self.robot_config.get("target_frame", "gripper_frame_link")),
         )
 
         self.home_xyz_mm = self.kinematics.home_pose.position_mm.copy()
         self.contact_z_mm = float(self.home_xyz_mm[2])
-        self.max_radius_mm = float(self.config.get("max_radius_mm", 150.0))
-        self.lift_mm = float(self.config.get("lift_mm", 50.0))
+        self.max_radius_mm = float(self.robot_config.get("max_radius_mm", 150.0))
+        self.lift_mm = float(self.robot_config.get("lift_mm", 50.0))
         self.position_tolerance_mm = float(
-            self.config.get("position_tolerance_mm", 0.8)
+            self.robot_config.get("position_tolerance_mm", 0.8)
         )
-        motion = dict(self.config.get("motion", {}))
+        motion = dict(self.robot_config.get("motion", {}))
         self.dt_s = float(motion.get("dt_s", 0.01))
         self.limits = JointLimits.from_config(motion)
         # Seconds spent streaming trajectories and waiting to settle during
         # the most recent move_polar / move_xy_mm call.
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
-        self.virtual_click = bool(self.config.get("virtual_click", False))
+        self.virtual_click = bool(self.mouse_config.get("virtual_click", False))
         self._virtual_mouse: Any | None = None
         if self.virtual_click:
             from pynput.mouse import Button, Controller

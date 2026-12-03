@@ -103,7 +103,10 @@ class SessionInfo:
         self.log_info(f"Ending session {self.session_id}...")
         conn = Connection(SESSIONS_DB)
         try:
+            self.update_run_stats(conn)
             self.save_logs_to_db(conn)
+            self.save_snapshots(conn)
+            
         except Exception as e:
             print(f"Error saving session end: {e} - {traceback.format_exc()}")
         finally:
@@ -121,7 +124,8 @@ class SessionInfo:
             CREATE TABLE IF NOT EXISTS sessions (
                 session_id INTEGER PRIMARY KEY,
                 session_start REAL,
-                session_type TEXT
+                session_type TEXT,
+                session_run_stats TEXT
             );
             
             CREATE TABLE IF NOT EXISTS metrics (
@@ -174,6 +178,13 @@ class SessionInfo:
                 )
         conn.commit()
         
+    def update_run_stats(self, conn: Connection) -> None:
+        cursor = Cursor.conn.cursor()
+        cursor.execute("UPDATE sessions SET session_run_stats = ? WHERE session_id = ?;",
+            (self.session_run_stats, self.session_id,))
+        conn.commit()
+        
+
     def save_logs_to_db(self, conn: Connection) -> None:
         """Save the session logs to the database."""
         cursor: Cursor = conn.cursor()
@@ -240,7 +251,6 @@ class SnapshotDetail:
     snapshot_id: int
     detail_type: str
     detail_value: str
-    
     
     def __init__(self, snapshot_id: int, detail_type: str, detail_value: str):
         self.snapshot_id = snapshot_id
