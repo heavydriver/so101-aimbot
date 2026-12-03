@@ -118,7 +118,7 @@ class SharedState:
     def publish(self, snapshot: Snapshot) -> None:
         with self._cond:
             self._latest = snapshot
-            self.session_info
+            self.session_info.snapshots.append[self._latest]
             self._cond.notify_all()
 
     def latest(self) -> Snapshot | None:
