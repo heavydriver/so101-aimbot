@@ -1,25 +1,19 @@
-port: COM8
+port: COM3
 dry_run: false
 robot_id: team-11
 urdf_path: assets/so101/so101_new_calib.urdf
 target_frame: gripper_frame_link
 home_arm_deg:
-- -4.21978021978022
-- 26.065934065934066
-- 75.78021978021978
-- -79.91208791208791
-- 0.4835164835164835
+- 3.5604395604395602
+- 30.197802197802197
+- 60.747252747252745
+- -76.52747252747253
+- -1.4505494505494505
 max_radius_mm: 120.0
 lift_mm: 15.0
 position_tolerance_mm: 0.1
-# Servo position-loop gains written at connect (LeRobot defaults: P=16, D=32).
-# Higher P cuts the steady-state error; lower it if the arm buzzes.
 servo_p_coefficient: 32
 servo_d_coefficient: 32
-# Settled = every joint changes by at most settle_vel_tol_deg between polls,
-# settle_stable_reads polls in a row. Tolerance is per poll, so it must shrink
-# with the poll period (0.15 deg / 10 ms = 15 deg/s). Keep it above the servo
-# step (0.088 deg) or read noise can stop the arm from ever counting as settled.
 settle_poll_s: 0.01
 settle_stable_reads: 3
 settle_vel_tol_deg: 0.15
@@ -40,12 +34,11 @@ motion:
   - 15000.0
   - 20000.0
   - 20000.0
-# true = pynput left click instead of the gripper motor
-virtual_click: true
+virtual_click: false
 gripper:
-  open: 10.0
-  closed: 4.3
-  click_hold_s: 0.5
+  open: 3.0
+  closed: 0.5
+  click_hold_s: 0.0
 pid:
   enabled: false
   arm:
