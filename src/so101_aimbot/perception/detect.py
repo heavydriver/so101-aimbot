@@ -143,10 +143,55 @@ def detect_cursor(
     return CursorState(x=float(local_x + reach), y=float(local_y + reach))
 
 
+def center_cursor(
+    frame: NDArray[np.uint8],
+    *,
+    config: dict[str, Any] | None = None,
+) -> CursorState:
+    """The crosshair of a first-person game is fixed at the frame center."""
+    cfg = config if config is not None else load_config("perception")
+    height, width = frame.shape[:2]
+    return CursorState(
+        x=width / 2.0 + float(cfg.get("cursor_offset_x", 0.0)),
+        y=height / 2.0 + float(cfg.get("cursor_offset_y", 0.0)),
+    )
+
+
+def center_on_target(
+    frame: NDArray[np.uint8],
+    *,
+    config: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when the patch under the center crosshair is mostly purple.
+
+    Only a small square around the crosshair is examined, so this is cheap
+    enough to run before full target detection on every frame.
+    """
+    cfg = config if config is not None else load_config("perception")
+    height, width = frame.shape[:2]
+    scale = height / float(cfg.get("reference_height", 540))
+    half = max(2, int(round(float(cfg.get("center_check_half_px", 12)) * scale)))
+    cursor = center_cursor(frame, config=cfg)
+    cx, cy = int(round(cursor.x)), int(round(cursor.y))
+    x0, x1 = max(0, cx - half), min(width, cx + half + 1)
+    y0, y1 = max(0, cy - half), min(height, cy + half + 1)
+    if x1 <= x0 or y1 <= y0:
+        return False
+
+    patch = frame[y0:y1, x0:x1]
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    lower = np.array(cfg.get("target_hsv_lower", [128, 40, 70]), dtype=np.uint8)
+    upper = np.array(cfg.get("target_hsv_upper", [172, 255, 255]), dtype=np.uint8)
+    mask = cv2.inRange(hsv, lower, upper)
+    fraction = float(np.count_nonzero(mask)) / float(mask.size)
+    return fraction >= float(cfg.get("center_check_min_fraction", 0.1))
+
+
 def _scene_is_game(frame: NDArray[np.uint8], cfg: dict[str, Any]) -> bool:
     """Gridshot's view is a dark grid. The bright results page is not."""
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    return float(np.median(hsv[:, :, 2])) <= float(cfg.get("max_scene_value", 165))
+    # HSV value is the max of B, G and R; a sparse grid is plenty for a median.
+    value = frame[::8, ::8].max(axis=2)
+    return float(np.median(value)) <= float(cfg.get("max_scene_value", 165))
 
 
 def _plus_response(

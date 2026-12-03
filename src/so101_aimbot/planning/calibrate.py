@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,7 @@ def set_cursor_px_per_inch(
         existing["cursor_px_per_inch_x"] = float(cursor_px_per_inch_x)
         existing["cursor_px_per_inch_y"] = per_inch_y
     _write_mouse_yaml(path, existing)
+    load_calibration.cache_clear()
     return calibration
 
 
@@ -122,8 +124,9 @@ def set_cursor_scale_from_travel(
     return set_cursor_px_per_inch(per_inch_x, per_inch_y, mouse_yaml=mouse_yaml)
 
 
+@lru_cache(maxsize=1)
 def load_calibration() -> MouseCursorCalibration:
-    """Compatibility alias for the config-derived mouse calibration."""
+    """Config-derived mouse calibration, read once and cached."""
     return load_mouse_calibration()
 
 

@@ -1,63 +1,107 @@
-"""Run the one-frame, one-target SO-101 aimbot loop."""
+"""Run the threaded SO-101 aimbot: perception and arm control in parallel."""
 
 from __future__ import annotations
 
 # temporary work around
 import os
+import threading
+
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 import cv2
+import numpy as np
+from numpy.typing import NDArray
+from pynput import keyboard
 
 from so101_aimbot.config import load_config
 from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.perception import Camera
-from so101_aimbot.pipeline import Pipeline
+from so101_aimbot.pipeline import Pipeline, Snapshot
 
 WINDOW_NAME = "SO-101 Aimbot"
+
+
+def wait_for_enter() -> None:
+    print("Robot homed. Press Enter to start...")
+
+    def on_press(key: keyboard.Key | keyboard.KeyCode | None) -> bool | None:
+        if key == keyboard.Key.enter:
+            return False
+        return None
+
+    with keyboard.Listener(on_press=on_press) as listener:
+        listener.join()
+
+
+def draw_overlay(snap: Snapshot, config: dict) -> NDArray[np.uint8]:
+    view = snap.frame.copy()
+    height, width = view.shape[:2]
+    scale = height / float(config.get("reference_height", 540))
+    half = int(round(float(config.get("center_check_half_px", 12)) * scale))
+    cx = int(round(width / 2.0 + float(config.get("cursor_offset_x", 0.0))))
+    cy = int(round(height / 2.0 + float(config.get("cursor_offset_y", 0.0))))
+    color = (0, 255, 0) if snap.on_target else (0, 0, 255)
+    cv2.rectangle(view, (cx - half, cy - half), (cx + half, cy + half), color, 2)
+    if snap.perception is not None and snap.perception.selected is not None:
+        target = snap.perception.selected
+        cv2.circle(
+            view,
+            (int(round(target.x)), int(round(target.y))),
+            max(3, int(round(target.radius_px))),
+            (0, 255, 255),
+            2,
+        )
+    return view
 
 
 def main() -> None:
     robot_config = load_config("robot")
     arm = ArmController(config=robot_config)
     mouse = MouseController(arm, config=robot_config)
-    camera: Camera | None = None
+    pipeline: Pipeline | None = None
 
     try:
         mouse.connect()
         arm.home()
-        camera = Camera()
+        wait_for_enter()
         pipeline = Pipeline(
             mouse=mouse,
             robot_config=robot_config,
             actuate=True,
         )
+        pipeline.start(camera_factory=Camera)
 
-        while True:
-            # This happens only after the previous move and click have completed.
-            frame = camera.read_latest()
-            cv2.imshow(WINDOW_NAME, frame)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
+        quit_event = threading.Event()
 
-            step = pipeline.run_once(frame)
-            command = step.command
-            if command is None:
-                continue
+        def on_quit_press(key: keyboard.Key | keyboard.KeyCode | None) -> None:
+            if isinstance(key, keyboard.KeyCode) and key.char == "q":
+                quit_event.set()
 
-            cursor = step.perception.cursor
-            target = step.perception.selected
-            if cursor is not None and target is not None:
-                print(
-                    "target "
-                    f"px=({target.x - cursor.x:+.1f}, "
-                    f"{target.y - cursor.y:+.1f}) "
-                    f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
-                )
+        quit_listener = keyboard.Listener(on_press=on_quit_press)
+        quit_listener.start()
+
+        shown_seq = -1
+        shown_full = False
+        while pipeline.running and not quit_event.is_set():
+            snap = pipeline.latest()
+            if snap is not None and (
+                snap.seq != shown_seq
+                or (snap.perception is not None and not shown_full)
+            ):
+                shown_seq = snap.seq
+                shown_full = snap.perception is not None
+                cv2.imshow(WINDOW_NAME, draw_overlay(snap, pipeline.perception_config))
+            cv2.waitKey(1)
+        quit_listener.stop()
+        pipeline.raise_if_failed()
     except KeyboardInterrupt:
         pass
     finally:
-        if camera is not None:
-            camera.release()
+        if pipeline is not None:
+            pipeline.stop()
+            # The control thread finishes its current move before exiting;
+            # the perception thread releases the camera itself.
+            pipeline.join(timeout=10.0)
         arm.disconnect()
         cv2.destroyAllWindows()
 

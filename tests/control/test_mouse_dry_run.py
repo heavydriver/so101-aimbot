@@ -65,6 +65,32 @@ def test_click_does_not_change_arm(mouse: MouseController) -> None:
     assert mouse.arm.read_gripper() == pytest.approx(mouse.arm._gripper_open)
 
 
+def test_virtual_click_uses_pynput_not_gripper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = {**load_config("robot"), "dry_run": True, "port": None, "virtual_click": True}
+    config["motion"] = {**config["motion"], "dt_s": 0.05}
+    arm = ArmController(config)
+    controller = MouseController(arm, config=config)
+    controller.connect()
+
+    clicks: list[object] = []
+
+    class FakeMouse:
+        def click(self, button: object) -> None:
+            clicks.append(button)
+
+    fake = FakeMouse()
+    controller._virtual_mouse = fake  # type: ignore[assignment]
+    arm_clicks: list[None] = []
+    monkeypatch.setattr(arm, "click", lambda **_: arm_clicks.append(None))
+
+    controller.click()
+
+    assert len(clicks) == 1
+    assert arm_clicks == []
+
+
 def test_gripper_range_is_validated(mouse: MouseController) -> None:
     with pytest.raises(ValueError, match="between 0 and 100"):
         mouse.arm.set_gripper(101.0)

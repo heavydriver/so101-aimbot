@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from so101_aimbot.config import load_config
 from so101_aimbot.control.pid import PID, PIDBank, PIDGains
@@ -102,6 +102,8 @@ class ArmController:
             use_degrees=True,
             cameras={},
             calibration_dir=Path(cal_dir) if cal_dir else None,
+            position_p_coefficient=int(self._cfg.get("servo_p_coefficient", 16)),
+            position_d_coefficient=int(self._cfg.get("servo_d_coefficient", 32)),
         )
         self._robot = SO101Follower(config)
         self._robot.connect(calibrate=calibrate)
@@ -248,12 +250,23 @@ class ArmController:
         else:
             self._robot.bus.disable_torque("gripper")
 
-    def click(self, *, hold_s: float | None = None) -> None:
-        """Pulse the gripper closed then restore the open pose."""
+    def click(
+        self,
+        *,
+        hold_s: float | None = None,
+        on_pressed: Callable[[], None] | None = None,
+    ) -> None:
+        """Pulse the gripper closed then restore the open pose.
+
+        ``on_pressed`` runs as soon as the button is held down, before the
+        hold and release.
+        """
         hold = self._click_hold_s if hold_s is None else float(hold_s)
         open_pos = self._gripper_open
         closed_pos = self._gripper_closed
         self.set_gripper(closed_pos, wait=True)
+        if on_pressed is not None:
+            on_pressed()
         time.sleep(hold)
         self.set_gripper(open_pos, wait=True)
 

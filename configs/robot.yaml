@@ -1,38 +1,44 @@
-port: COM8
+port: COM3
 dry_run: false
 robot_id: team-11
 urdf_path: assets/so101/so101_new_calib.urdf
 target_frame: gripper_frame_link
 home_arm_deg:
-- -4.21978021978022
-- 26.065934065934066
-- 75.78021978021978
-- -79.91208791208791
-- 0.4835164835164835
+- 3.5604395604395602
+- 30.197802197802197
+- 60.747252747252745
+- -76.52747252747253
+- -1.4505494505494505
 max_radius_mm: 120.0
-lift_mm: 50.0
-position_tolerance_mm: 0.005
+lift_mm: 15.0
+position_tolerance_mm: 0.1
+servo_p_coefficient: 32
+servo_d_coefficient: 32
+settle_poll_s: 0.01
+settle_stable_reads: 3
+settle_vel_tol_deg: 0.15
 motion:
   dt_s: 0.01
   max_velocity_deg_s:
-  - 60.0
-  - 60.0
-  - 90.0
-  - 90.0
+  - 200.0
+  - 200.0
+  - 250.0
+  - 250.0
   max_acceleration_deg_s2:
-  - 180.0
-  - 180.0
-  - 270.0
-  - 270.0
+  - 1500.0
+  - 1500.0
+  - 2000.0
+  - 2000.0
   max_jerk_deg_s3:
-  - 720.0
-  - 720.0
-  - 1080.0
-  - 1080.0
+  - 15000.0
+  - 15000.0
+  - 20000.0
+  - 20000.0
+virtual_click: false
 gripper:
-  open: 10.0
-  closed: 4.3
-  click_hold_s: 0.5
+  open: 3.0
+  closed: 0.5
+  click_hold_s: 0.0
 pid:
   enabled: false
   arm:
