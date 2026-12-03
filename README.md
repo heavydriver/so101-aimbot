@@ -13,6 +13,8 @@ pixi install
 The frame source is `configs/camera.yaml`. Use `source: clip` with `clip_path` for a recording, `source: webcam` for a live camera, or `source: display` to capture a monitor. For display, `index` selects the monitor (`0` is the first, `1` the second).
 
 Update `port` and `robot_id` in `configs/robot.yaml`
+- Use `pixi run lerobot-find-port` to detect the port
+- Use `pixi run lerobot-calibrate --robot.type=so101_follower --robot.port=<PORT> --robot.id=<ROBOT_ID>` to calibrate the robot
 
 `configs/mouse.yaml` stores how many cursor pixels one inch of mouse travel
 produces (`cursor_px_per_inch`). With CPI and in-game sensitivity fixed, that
