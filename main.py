@@ -4,6 +4,8 @@ from __future__ import annotations
 
 # temporary work around
 import os
+import threading
+
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 import cv2
@@ -88,18 +90,28 @@ def main() -> None:
         )
         pipeline.start(camera_factory=Camera)
 
+        quit_event = threading.Event()
+
+        def on_quit_press(key: keyboard.Key | keyboard.KeyCode | None) -> None:
+            if isinstance(key, keyboard.KeyCode) and key.char == "q":
+                quit_event.set()
+
+        quit_listener = keyboard.Listener(on_press=on_quit_press)
+        quit_listener.start()
+
         shown_seq = -1
         shown_full = False
-        while pipeline.running:
+        while pipeline.running and not quit_event.is_set():
             snap = pipeline.latest()
             if snap is not None and (
-                snap.seq != shown_seq or (snap.perception is not None and not shown_full)
+                snap.seq != shown_seq
+                or (snap.perception is not None and not shown_full)
             ):
                 shown_seq = snap.seq
                 shown_full = snap.perception is not None
                 cv2.imshow(WINDOW_NAME, draw_overlay(snap, pipeline.perception_config))
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
+            cv2.waitKey(1)
+        quit_listener.stop()
         pipeline.raise_if_failed()
     except KeyboardInterrupt:
         pass
