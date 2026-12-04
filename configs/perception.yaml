@@ -26,10 +26,10 @@ screen_min_area_ratio: 0.25
 # are scaled back to full-size pixels. Size thresholds follow reference_height.
 detect_scale: 0.5
 # Aim-point offset from the detected sphere core, in full-size frame pixels.
-target_offset_x: 2.0
-target_offset_y: -20.0
+target_offset_x: 0.0
+target_offset_y: 0.0
 
-target_hsv_lower: [128, 40, 70]
+target_hsv_lower: [122, 40, 70]
 target_hsv_upper: [172, 255, 255]
 blur_ksize: 5
 morph_ksize: 5
@@ -39,7 +39,7 @@ max_scene_value: 165
 min_target_radius_px: 7.0
 max_target_radius_px: 100.0
 # Inscribed core radius is smaller than the rendered sphere. 1.6 reaches the rim.
-target_radius_scale: 1.6
+target_radius_scale: 1.0
 min_peak_separation_px: 18.0
 border_margin_px: 8
 max_targets: 6
