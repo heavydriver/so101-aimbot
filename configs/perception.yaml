@@ -57,7 +57,7 @@ click_threshold_px: 12.0
 
 # "center": the crosshair is fixed at the frame center (plus offset), so the
 # crosshair search is skipped. "detect": search the frame with detect_cursor.
-cursor_mode: detect
+cursor_mode: center
 cursor_offset_x: 0.0
 cursor_offset_y: 0.0
 # Fast on-target check: fraction of purple pixels in a square of this half

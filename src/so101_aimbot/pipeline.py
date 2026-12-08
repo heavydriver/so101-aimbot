@@ -40,6 +40,7 @@ from so101_aimbot.types import (
     MouseCommand,
     PerceptionResult,
     Target,
+    Snapshot
 )
 
 CLICK_TOLERANCE_MM = 2.0
@@ -58,21 +59,6 @@ class PipelineStep:
     frames: FrameBundle
     perception: PerceptionResult
     command: MouseCommand | None
-
-
-@dataclass(frozen=True, slots=True)
-class Snapshot:
-    """One captured frame and what perception has learned about it so far.
-
-    The quick on-target result is published first with ``perception=None``;
-    the same ``seq`` is republished once full detection finishes.
-    """
-
-    seq: int
-    captured_at: float
-    frame: NDArray[np.uint8]
-    on_target: bool
-    perception: PerceptionResult | None = None
 
 
 @dataclass(slots=True)
@@ -117,6 +103,7 @@ class SharedState:
 
     def publish(self, snapshot: Snapshot) -> None:
         with self._cond:
+            new_seq = not self.self._latest is None or not self._latest.seq == snapshot.seq
             self._latest = snapshot
             self.session_info.snapshots.append[self._latest]
             self._cond.notify_all()
@@ -186,6 +173,7 @@ class Pipeline:
     ) -> None:
         self.perception_config = perception_config
         self.robot_config = robot_config 
+        self.mouse_config = mouse_config 
         self.mouse = mouse
         if self.mouse is None and arm is not None:
             self.mouse = MouseController(arm, robot_config=self.robot_config, mouse_config=self.mouse_config)
@@ -271,6 +259,7 @@ class Pipeline:
     def plan(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
         """Plan from a frame without moving the robot."""
         _, perception = self.perceive(frame)
+        self.shared.latest()
         return self.plan_perception(perception)
 
     # ------------------------------------------------------------------ control
@@ -281,21 +270,30 @@ class Pipeline:
         *,
         on_pressed: Callable[[], None] | None = None,
     ) -> None:
+        command.executed_at = time.perf_counter();
+        self.shared.latest().commands.append(command)
         """Move, wait for the controller to settle, and then click."""
         if not self.actuate:
             return
+        
+        
         if self.mouse is None:
-            if(self.config)
             raise RuntimeError("No mouse controller is configured")
+        
 
         # MouseCommand is already expressed in the controller's pad axes.
         # move_xy_mm is synchronous and waits for the arm to settle.
         if abs(command.dx) > 1e-9 or abs(command.dy) > 1e-9:
             self.mouse.move_xy_mm(-command.dy, -command.dx)
 
+        
+        if self.mouse_config.get("virtual_click", False): 
+            return
+        
         # This is deliberately after the blocking move.
         if command.click:
             self.mouse.click(on_pressed=on_pressed)
+            
 
     def run_once(self, frame: NDArray[np.uint8]) -> PipelineStep:
         """Process and, when enabled, execute one target from one frame."""
@@ -303,6 +301,7 @@ class Pipeline:
         command = self.plan_perception(perception)
         if command is not None:
             self.execute(command)
+        
         return PipelineStep(frames=frames, perception=perception, command=command)
 
     def tick(self, frame: NDArray[np.uint8]) -> MouseCommand | None:

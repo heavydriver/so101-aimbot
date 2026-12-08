@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection, Cursor
 from time import time
-from so101_aimbot.pipeline import Snapshot
+from so101_aimbot.types import Snapshot
 from so101_aimbot.eval.metrics import SessionMetrics
 from so101_aimbot.config import load_config
 import traceback
@@ -31,7 +31,7 @@ class SessionInfo:
     debug: bool = False
     info: bool = False
     
-    snapshots: list
+    session_snapshots: list[SessionSnapshot] = []
     # TODO: only log errors real time (prevent shutdown without saving crashes)
     logs: list[SessionLog] = []
         
@@ -72,7 +72,7 @@ class SessionInfo:
                         config_value=json.dumps(config_value)  # Store as JSON string
                     )
                     self.configs.append(config_record)
-                    print(vars(config_record))
+                    # print(vars(config_record))
             self.save_configs_to_db(conn)
             self.log_info(f"Session {self.session_id} initialized with type '{self.session_type}'")
         except Exception as e:
@@ -104,15 +104,13 @@ class SessionInfo:
         conn = Connection(SESSIONS_DB)
         try:
             self.update_run_stats(conn)
-            self.save_logs_to_db(conn)
+            self.save_logs(conn)
             self.save_snapshots(conn)
             
         except Exception as e:
             print(f"Error saving session end: {e} - {traceback.format_exc()}")
         finally:
-            conn.close()
-        
-        
+            conn.close()        
 
     
 # region sql
@@ -121,36 +119,54 @@ class SessionInfo:
         cursor: Cursor = conn.cursor()
         cursor.executescript(
             """
-            CREATE TABLE IF NOT EXISTS sessions (
+            CREATE TABLE IF NOT EXISTS session (
                 session_id INTEGER PRIMARY KEY,
                 session_start REAL,
                 session_type TEXT,
                 session_run_stats TEXT
             );
             
-            CREATE TABLE IF NOT EXISTS metrics (
+            CREATE TABLE IF NOT EXISTS metric (
                 session_id INTEGER,
                 metric_name TEXT,
                 metric_value REAL,
-                FOREIGN KEY (session_id) REFERENCES sessions(session_id),
+                FOREIGN KEY (session_id) references session(session_id),
                 PRIMARY KEY (session_id, metric_name)
             );
             
-            CREATE TABLE IF NOT EXISTS configs (
+            CREATE TABLE IF NOT EXISTS config (
                 session_id INTEGER,
                 config_file TEXT,
                 config_name TEXT,
                 config_value TEXT,
-                FOREIGN KEY (session_id) REFERENCES sessions(session_id),
+                FOREIGN KEY (session_id) references session(session_id),
                 PRIMARY KEY (session_id, config_file, config_name)
             );
             
-            CREATE TABLE IF NOT EXISTS logs (
+            CREATE TABLE IF NOT EXISTS snapshot (
+                snapshot_id INTEGER,
+                session_id INTEGER,
+                snapshot_seq INTEGER,
+                session_time REAL,
+                FOREIGN KEY (session_id) references session(session_id),
+                PRIMARY KEY (snapshot_id)
+            );
+            
+            CREATE TABLE IF NOT EXISTS snapshot_detail (
+                snapshot_detail_id INTEGER
+                snapshot_id INTEGER,
+                detail_type TEXT,
+                detail_value TEXT,
+                FOREIGN KEY (snapshot_id) references snapshot(snapshot_id),
+                PRIMARY KEY (snapshot_detail_id)
+            );
+            
+            CREATE TABLE IF NOT EXISTS log (
                 session_id INTEGER,
                 log_level TEXT,
                 session_time REAL,
                 message TEXT,
-                FOREIGN KEY (session_id) REFERENCES sessions(session_id)
+                FOREIGN KEY (session_id) references session(session_id)
             );
             """)
         
@@ -160,7 +176,7 @@ class SessionInfo:
         """Save the session info to the database."""
         cursor: Cursor = conn.cursor()
         cursor.execute(
-            "INSERT INTO sessions ( session_start, session_type ) VALUES (?, ?) RETURNING session_id;",
+            "INSERT INTO session ( session_start, session_type ) VALUES (?, ?) RETURNING session_id;",
             (self.session_start, self.session_type)
         )
         id = cursor.fetchone()[0]
@@ -170,40 +186,94 @@ class SessionInfo:
     def save_configs_to_db(self, conn: Connection) -> None:
         """Save the session configs to the database."""
         cursor: Cursor = conn.cursor()
+        # print( f"Saving config: session {config_record.session_id} {config_record.config_file} - {config_record.config_name} = {config_record.config_value}")
         for config_record in self.configs:
-            print( f"Saving config: session {config_record.session_id} {config_record.config_file} - {config_record.config_name} = {config_record.config_value}")
             cursor.execute(
-                "INSERT INTO configs (session_id, config_file, config_name, config_value) VALUES (?, ?, ?, ?);",
+                "INSERT INTO config (session_id, config_file, config_name, config_value) VALUES (?, ?, ?, ?);",
                 (config_record.session_id, config_record.config_file, config_record.config_name, config_record.config_value,)
                 )
         conn.commit()
         
     def update_run_stats(self, conn: Connection) -> None:
-        cursor = Cursor.conn.cursor()
-        cursor.execute("UPDATE sessions SET session_run_stats = ? WHERE session_id = ?;",
+        cursor: Cursor = conn.cursor()
+        cursor.execute("UPDATE session SET session_run_stats = ? WHERE session_id = ?;",
             (self.session_run_stats, self.session_id,))
         conn.commit()
         
 
-    def save_logs_to_db(self, conn: Connection) -> None:
+    def save_logs(self, conn: Connection) -> None:
         """Save the session logs to the database."""
         cursor: Cursor = conn.cursor()
         for log in self.logs:
             cursor.execute(
-                "INSERT INTO logs (session_id, log_level, session_time, message) VALUES (?, ?, ?, ?);",
+                "INSERT INTO log (session_id, log_level, session_time, message) VALUES (?, ?, ?, ?);",
                 (log.session_id, log.log_level, log.session_time, log.message,))
         conn.commit()
+    
+    def save_snapshots(self, conn: Connection) -> None:
+        """Save snapshot information to db"""
+        cursor: Cursor = conn.cursor()
+        for session_snapshot in self.session_snapshots:
+            cursor.execute(
+                "INSERT INTO snapshot ( snapshot_seq, session_id, session_time ) VALUES (?, ?, ?) RETURNING snapshot_id;",
+                (session_snapshot.snapshot_seq, self.session_id , session_snapshot.capture_time)
+            )
+            id = cursor.fetchone()[0]
+            
+            snapshot_details = []
+            
+            cursor_x = session_snapshot.snapshot.perception.cursor.x (str)
+            cursor_y = session_snapshot.snapshot.perception.cursor.y (str)
+            
+            snapshot_details.append(SnapshotDetail(id, "cursor_x", cursor_x))
+            snapshot_details.append(SnapshotDetail(id, "cursor_y", cursor_y))
+            
+            if session_snapshot.snapshot.perception.targets.count() > 0:
+                num_targets = session_snapshot.snapshot.perception.targets.count()(str)                    
+                on_target = session_snapshot.snapshot.on_target(str)
+                target_x = session_snapshot.snapshot.perception.selected.x(str)
+                target_y = session_snapshot.snapshot.perception.selected.y(str)
+                target_confidence = session_snapshot.snapshot.perception.selected.confidence(str)
+                target_radius_px = session_snapshot.snapshot.perception.selected.radius_px(str)
+                
+                snapshot_details.append(SnapshotDetail(id, "num_targets", num_targets))
+                snapshot_details.append(SnapshotDetail(id, "on_target", on_target))
+                snapshot_details.append(SnapshotDetail(id, "target_x", target_x))
+                snapshot_details.append(SnapshotDetail(id, "target_y", target_y))
+                snapshot_details.append(SnapshotDetail(id, "target_confidence", target_confidence))
+                snapshot_details.append(SnapshotDetail(id, "target_radius_px", target_radius_px))
+                
+            # planned commands
+            if session_snapshot.snapshot.commands.count() > 0:
+                mouse_command_dx = session_snapshot.snapshot.commands[0].dx
+                mouse_command_dy = session_snapshot.snapshot.commands[0].dy
+                mouse_command_click = session_snapshot.snapshot.commands[0].click
+                mouse_command_executed_at = session_snapshot.snapshot.commands[0].executed_at
+                num_commands = session_snapshot.snapshot.commands.count()
+                
+                snapshot_details.append(SnapshotDetail(id, "mouse_command_dx", mouse_command_dx))
+                snapshot_details.append(SnapshotDetail(id, "mouse_command_dy", mouse_command_dy))
+                snapshot_details.append(SnapshotDetail(id, "mouse_command_click", mouse_command_click))
+                snapshot_details.append(SnapshotDetail(id, "mouse_command_executed_at", mouse_command_executed_at))
+                snapshot_details.append(SnapshotDetail(id, "num_commands", num_commands))                
+            
+            
+            for detail in snapshot_details:
+                cursor.execute("INSERT INTO snapshot_detail (snapshot_id, detail_type, detail_value) VALUES(?, ?, ?);",
+                    (id, detail.detail_type, detail.detail_value)
+                )
+        conn.commit()
+            
 # endregion 
 
-class SessionLog:
-    
+class SessionLog:    
     session_id: int = 0
     session_start: float = 0.0
-    log_level: str = "INFO"
+    log_level: str
     timestamp: float
     message: str = ""
     
-    def __init__(self, session_id: int, session_start:float, log_level: str = "INFO", message: str = "") -> None:
+    def __init__(self, session_id: int, session_start:float, log_level: str = "TRACE", message: str = "") -> None:
         self.session_id = session_id
         self.session_start = session_start
         self.log_level = log_level
@@ -230,7 +300,7 @@ class ConfigRecord:
         
 class SessionSnapshot:
     session_id: int = 0
-    snapshot_id: int = 0
+    snapshot_seq: int = 0
     snapshot: Snapshot
     timestamp: float
     capture_time: float
@@ -238,7 +308,7 @@ class SessionSnapshot:
     def __init__(self, snapshot: Snapshot):
         self.snapshot = snapshot
         self.timestamp = time() * 1000
-        self.snapshot_id = snapshot.seq
+        self.snapshot_seq = snapshot.seq
         self.capture_time = snapshot.captured_at
         
     @property
@@ -248,12 +318,10 @@ class SessionSnapshot:
 
 # normalized record to dump into for now until we know what is actually important
 class SnapshotDetail:
-    snapshot_id: int
     detail_type: str
     detail_value: str
     
-    def __init__(self, snapshot_id: int, detail_type: str, detail_value: str):
-        self.snapshot_id = snapshot_id
+    def __init__(self,  detail_type: str, detail_value: str):
         self.detail_type = detail_type
         self.detail_value = detail_value
         
