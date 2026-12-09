@@ -1,7 +1,14 @@
 # Cursor pixels produced by one inch of physical mouse travel.
 # Measured with CPI and in-game sensitivity held fixed.
-# 1 inch of pad travel moves the cursor 800 pixels on both axes.
+# These are the gains for small moves at screen center. hfov_deg and
+# game_width_px add the game's perspective, so far targets get less travel
+# than a straight pixel ratio would give.
 # cursor_px_per_inch: 300
 
 cursor_px_per_inch_x: 230
 cursor_px_per_inch_y: 220
+# Horizontal FOV and the game view width in captured pixels (the Gridshot
+# canvas measures 1588 px wide on the 1920x1080 capture). Remove both to fall
+# back to the linear scale.
+hfov_deg: 80.0
+game_width_px: 1588

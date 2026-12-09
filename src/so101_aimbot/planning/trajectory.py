@@ -18,13 +18,15 @@ __all__ = [
 def plan_mouse_command(
     cursor: CursorState | None,
     target: Target | None,
+    *,
+    click_radius_ratio: float = 0.8,
 ) -> MouseCommand | None:
-    """Move toward `target`; click only when the observed cursor is inside it."""
+    """Move toward `target`; click only when cursor is inside the inner core."""
     if cursor is None or target is None:
         return None
 
     dx_px = target.x - cursor.x
     dy_px = target.y - cursor.y
     dx_mm, dy_mm = pixel_delta_to_mouse_mm(dx_px, dy_px)
-    cursor_is_inside = math.hypot(dx_px, dy_px) <= target.radius_px
+    cursor_is_inside = math.hypot(dx_px, dy_px) <= target.radius_px * click_radius_ratio
     return MouseCommand(dx=dx_mm, dy=dy_mm, click=cursor_is_inside)

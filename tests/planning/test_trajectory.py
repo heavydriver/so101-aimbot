@@ -27,9 +27,19 @@ def test_clicks_when_cursor_is_inside_target() -> None:
     assert command.click is True
 
 
-def test_clicks_when_cursor_is_on_target_edge() -> None:
+def test_does_not_click_when_cursor_is_on_target_edge() -> None:
     command = plan_mouse_command(
         CursorState(x=88.0, y=100.0),
+        Target(x=100.0, y=100.0, radius_px=12.0),
+    )
+
+    assert command is not None
+    assert command.click is False
+
+
+def test_clicks_at_80_percent_inner_radius_boundary() -> None:
+    command = plan_mouse_command(
+        CursorState(x=90.5, y=100.0),
         Target(x=100.0, y=100.0, radius_px=12.0),
     )
 

@@ -69,6 +69,13 @@ class So101Kinematics:
         self.home_active_deg = home[: len(ACTIVE_JOINTS)].copy()
         self.home_pose = self.forward(self.home_active_deg)
 
+        pan_id = _joint_id(self.model, "shoulder_pan")
+        pan = self.data.oMi[pan_id]
+        # Base-frame xy of the vertical pan axis, and the sign that turns a
+        # positive pan angle into a counter-clockwise turn seen from above.
+        self.pan_axis_xy_mm = np.asarray(pan.translation[:2] * 1000.0, dtype=float).copy()
+        self.pan_axis_sign = 1.0 if float(pan.rotation[2, 2]) >= 0.0 else -1.0
+
     def forward(self, active_deg: Sequence[float]) -> EndEffectorPose:
         """Compute the end-effector pose from four joint angles in degrees."""
         q = self._configuration(active_deg)
