@@ -12,8 +12,8 @@ home_arm_deg:
 max_radius_mm: 120.0
 lift_mm: 15.0
 position_tolerance_mm: 0.1
-servo_p_coefficient: 32
-servo_d_coefficient: 32
+servo_p_coefficient: 72
+servo_d_coefficient: 72
 settle_poll_s: 0.01
 settle_stable_reads: 2
 settle_vel_tol_deg: 0.15

@@ -419,8 +419,13 @@ class ControlWorker(threading.Thread):
         # cursor-to-target offset; otherwise the display is still catching up.
         self.stable_tol_px = float(cfg.get("stable_tol_px", 6.0))
         self.max_stable_frames = int(cfg.get("max_stable_frames", 4))
+        # After a click the game spawns a replacement target; wait up to this
+        # long for the target count to recover before picking the nearest one.
+        self.respawn_wait_s = float(cfg.get("respawn_wait_s", 0.2))
         self._min_seq = 0
         self._just_clicked = False
+        self._target_count = 0
+        self._respawn_expect = 0
         self.stats = RunStats()
 
     def run(self) -> None:
@@ -447,10 +452,11 @@ class ControlWorker(threading.Thread):
         assert perception is not None
         if self._just_clicked:
             self._just_clicked = False
-            filtered = _without_center_targets(perception)
-            if len(filtered.targets) < len(perception.targets):
+            if len(_without_center_targets(perception).targets) < len(perception.targets):
                 self.stats.suspect_misclicks += 1
-            perception = filtered
+            perception = self._await_respawn(perception)
+            if perception is None:
+                return
 
         command = self.pipeline.plan_perception(perception)
         if command is None:
@@ -483,6 +489,24 @@ class ControlWorker(threading.Thread):
                 return
             self._move(command, snap.perception, snap, label="  correct")
 
+    def _await_respawn(self, perception: PerceptionResult) -> PerceptionResult | None:
+        """Read frames until the clicked target's replacement has spawned.
+
+        Targets under the crosshair are ignored, since the hit sphere can
+        linger. Gives up after ``respawn_wait_s`` and uses the latest frame.
+        """
+        deadline = self.pipeline.shared.last_click_at + self.respawn_wait_s
+        while True:
+            filtered = _without_center_targets(perception)
+            if len(filtered.targets) >= self._respawn_expect or time.perf_counter() >= deadline:
+                self._target_count = len(filtered.targets)
+                return filtered
+            snap = self._look(allow_quick=False)
+            if snap is None:
+                return None
+            assert snap.perception is not None
+            perception = snap.perception
+
     def _look(self, *, allow_quick: bool) -> Snapshot | None:
         """Wait for a frame grabbed after the arm settled and the display caught up.
 
@@ -499,6 +523,8 @@ class ControlWorker(threading.Thread):
             if snap is None:
                 return None
         self._min_seq = snap.seq + 1
+        if snap.perception is not None and not self._just_clicked:
+            self._target_count = len(snap.perception.targets)
         return snap
 
     def _look_stable(self) -> Snapshot | None:
@@ -567,6 +593,7 @@ class ControlWorker(threading.Thread):
         shared.last_click_at = now
         shared.motion_done_at = now
         self._just_clicked = True
+        self._respawn_expect = self._target_count
         shared.kick.set()
 
 

@@ -77,3 +77,6 @@ frame_delay_s: 0.03
 # cursor-to-target offset within this many pixels (up to max_stable_frames).
 stable_tol_px: 6.0
 max_stable_frames: 4
+# After a click, wait up to this long for the replacement target to appear
+# (target count back to its pre-click value) before choosing the nearest one.
+respawn_wait_s: 0.2
