@@ -16,8 +16,8 @@ class FakeMouse:
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
 
-    def move_xy_mm(self, dx_mm: float, dy_mm: float) -> None:
-        self.events.append(("move", dx_mm, dy_mm))
+    def move_mouse_mm(self, forward_mm: float, left_mm: float) -> None:
+        self.events.append(("move", forward_mm, left_mm))
 
     def click(self, *, on_pressed: object = None) -> None:
         self.events.append(("click",))
@@ -53,7 +53,7 @@ def test_run_once_moves_in_planned_direction_without_early_click(
     assert step.command is not None
     move = mouse.events[0]
     assert move[0] == "move"
-    assert move[1:] == pytest.approx((expected_dx, expected_dy))
+    assert move[1:] == pytest.approx((-expected_dy, -expected_dx))
     assert mouse.events == [move]
 
 

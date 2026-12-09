@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -16,13 +17,40 @@ from so101_aimbot.control.arm import ArmController
 
 @dataclass(frozen=True, slots=True)
 class MouseCursorCalibration:
-    """Linear map from mouse pad Δmm to cursor Δpx."""
+    """Map from cursor Δpx to mouse pad Δmm.
+
+    ``px_per_mm_x/y`` are the gains at screen center. When ``focal_px`` is
+    set, the game is treated as a perspective camera: an offset is first
+    turned into the yaw and pitch that bring it to the crosshair, and those
+    angles are expressed as center pixels (``focal_px * angle``).
+    """
 
     px_per_mm_x: float = 1.0
     px_per_mm_y: float = 1.0
+    focal_px: float | None = None
 
 
 MM_PER_INCH = 25.4
+
+
+def focal_px_from_fov(hfov_deg: float, game_width_px: float) -> float:
+    """Perspective focal length in capture pixels from the horizontal FOV."""
+    if not 0.0 < hfov_deg < 180.0:
+        raise ValueError("hfov_deg must be between 0 and 180")
+    if game_width_px <= 0.0:
+        raise ValueError("game_width_px must be positive")
+    return 0.5 * float(game_width_px) / math.tan(math.radians(hfov_deg) / 2.0)
+
+
+def center_equivalent_px(dx_px: float, dy_px: float, focal_px: float) -> tuple[float, float]:
+    """Yaw and pitch needed to center a screen offset, in center pixels.
+
+    The camera yaws about the vertical first, then pitches, so the pitch is
+    measured against the yawed line of sight (assumes the view is level).
+    """
+    yaw = math.atan2(dx_px, focal_px)
+    pitch = math.atan2(dy_px, math.hypot(focal_px, dx_px))
+    return focal_px * yaw, focal_px * pitch
 
 _OBSOLETE_MOUSE_KEYS = ("cpi", "dpi", "sensitivity", "game_width", "game_height")
 
@@ -47,9 +75,9 @@ def cursor_px_per_inch_from_travel(mouse_mm: float, cursor_px: float) -> float:
 def load_mouse_calibration(mouse_yaml: Path | None = None) -> MouseCursorCalibration:
     """Build the mouse-to-cursor scale from ``configs/mouse.yaml``.
 
-    The scale is the measured cursor travel per inch of mouse-pad travel.
-    Perception pixel deltas are already in that cursor frame, so game and
-    warp resolutions are not part of the conversion.
+    The scale is the measured cursor travel per inch of mouse-pad travel at
+    screen center. ``hfov_deg`` with ``game_width_px`` (the game view width
+    in captured pixels) enables the perspective correction.
     """
     mouse = _load_mouse_yaml(mouse_yaml)
     per_inch = mouse.get("cursor_px_per_inch")
@@ -60,9 +88,15 @@ def load_mouse_calibration(mouse_yaml: Path | None = None) -> MouseCursorCalibra
             "mouse config must set cursor_px_per_inch "
             "(cursor pixels per inch of mouse travel)"
         )
+    hfov = mouse.get("hfov_deg")
+    width = mouse.get("game_width_px")
+    focal = None
+    if hfov is not None and width is not None:
+        focal = focal_px_from_fov(float(hfov), float(width))
     return MouseCursorCalibration(
         px_per_mm_x=px_per_mm_from_inch(float(per_inch_x)),
         px_per_mm_y=px_per_mm_from_inch(float(per_inch_y)),
+        focal_px=focal,
     )
 
 
@@ -137,6 +171,8 @@ def pixel_delta_to_mouse_mm(
 ) -> tuple[float, float]:
     """Convert a desired cursor pixel delta into mouse pad millimetres."""
     cal = calibration or load_calibration()
+    if cal.focal_px is not None:
+        dx_px, dy_px = center_equivalent_px(dx_px, dy_px, cal.focal_px)
     return dx_px / cal.px_per_mm_x, dy_px / cal.px_per_mm_y
 
 

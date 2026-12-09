@@ -37,6 +37,53 @@ def test_pad_boundary_resets_home(mouse: MouseController) -> None:
     assert y_mm == pytest.approx(0.0, abs=1.0)
 
 
+def _polar(mouse: MouseController) -> tuple[float, float]:
+    rel = mouse.current_xyz_mm()[:2] - mouse.pan_axis_xy_mm
+    return float(np.hypot(*rel)), float(np.arctan2(rel[1], rel[0]))
+
+
+def test_mouse_move_at_home_follows_pad_axes(mouse: MouseController) -> None:
+    mouse.move_mouse_mm(5.0, 0.0)
+    assert mouse.current_pad_xy_mm() == pytest.approx((5.0, 0.0), abs=0.3)
+    mouse.go_home()
+    mouse.move_mouse_mm(0.0, 5.0)
+    assert mouse.current_pad_xy_mm() == pytest.approx((0.0, 5.0), abs=0.3)
+
+
+def test_sideways_mouse_move_is_a_pure_pan_arc(mouse: MouseController) -> None:
+    before = mouse.arm.read_arm()
+    r0, phi0 = _polar(mouse)
+    h = mouse._mouse_heading_rad
+    # 50 mm along the arm's tangent, expressed in the mouse frame.
+    mouse.move_mouse_mm(50.0 * np.sin(h), 50.0 * np.cos(h))
+    after = mouse.arm.read_arm()
+    r1, phi1 = _polar(mouse)
+    assert r1 == pytest.approx(r0, abs=0.2)
+    assert r0 * (phi1 - phi0) == pytest.approx(50.0, abs=0.3)
+    assert np.allclose(after[1:4], before[1:4], atol=0.05)
+    assert after[0] != pytest.approx(before[0], abs=5.0)
+
+
+def test_forward_move_follows_turned_mouse(mouse: MouseController) -> None:
+    mouse.move_mouse_mm(0.0, 50.0)
+    r0, phi0 = _polar(mouse)
+    mouse.move_mouse_mm(20.0, 0.0)
+    r1, phi1 = _polar(mouse)
+    h = mouse._mouse_heading_rad
+    assert r1 - r0 == pytest.approx(20.0 * np.cos(h), abs=0.3)
+    assert 0.5 * (r0 + r1) * (phi1 - phi0) == pytest.approx(20.0 * np.sin(h), abs=0.3)
+
+
+def test_mouse_move_off_pad_rehomes_then_slides_once(mouse: MouseController) -> None:
+    mouse.max_radius_mm = 30.0
+    mouse.move_mouse_mm(0.0, 25.0)
+    assert not mouse.last_rehomed
+    mouse.move_mouse_mm(0.0, 20.0)
+    assert mouse.last_rehomed
+    x_mm, y_mm = mouse.current_pad_xy_mm()
+    assert np.hypot(x_mm, y_mm) == pytest.approx(20.0, abs=0.5)
+
+
 def test_go_home_uses_lift_translate_drop(
     mouse: MouseController, monkeypatch: pytest.MonkeyPatch
 ) -> None:

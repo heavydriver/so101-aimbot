@@ -298,10 +298,10 @@ class Pipeline:
         if self.mouse is None:
             raise RuntimeError("No mouse controller is configured")
 
-        # MouseCommand is already expressed in the controller's pad axes.
-        # move_xy_mm is synchronous and waits for the arm to settle.
+        # Screen right is mouse-left negative and screen down is mouse-forward
+        # negative. move_mouse_mm is synchronous and waits for the arm to settle.
         if abs(command.dx) > 1e-9 or abs(command.dy) > 1e-9:
-            self.mouse.move_xy_mm(-command.dy, -command.dx)
+            self.mouse.move_mouse_mm(-command.dy, -command.dx)
 
         # This is deliberately after the blocking move.
         if command.click:
@@ -532,17 +532,19 @@ class ControlWorker(threading.Thread):
         target = perception.selected
         assert cursor is not None and target is not None
         latency_s = time.perf_counter() - snap.captured_at
-        print(
-            f"{label} "
-            f"px=({target.x - cursor.x:+.1f}, {target.y - cursor.y:+.1f}) "
-            f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
-            f"  age={1e3 * latency_s:.0f}ms"
-        )
         self.pipeline.execute(MouseCommand(dx=command.dx, dy=command.dy))
         shared = self.pipeline.shared
         shared.motion_done_at = time.perf_counter()
         shared.kick.set()
         mouse = self.pipeline.mouse
+        rehomed = bool(getattr(mouse, "last_rehomed", False))
+        print(
+            f"{label} "
+            f"px=({target.x - cursor.x:+.1f}, {target.y - cursor.y:+.1f}) "
+            f"mm=({command.dx:+.2f}, {command.dy:+.2f})"
+            f"  age={1e3 * latency_s:.0f}ms"
+            f"{'  rehomed' if rehomed else ''}"
+        )
         if self.pipeline.actuate and mouse is not None:
             self.stats.moves += 1
             self.stats.latency_s += latency_s

@@ -41,6 +41,12 @@ class MouseController:
 
         self.home_xyz_mm = self.kinematics.home_pose.position_mm.copy()
         self.contact_z_mm = float(self.home_xyz_mm[2])
+        self.pan_axis_xy_mm = self.kinematics.pan_axis_xy_mm.copy()
+        home_rel = self.home_xyz_mm[:2] - self.pan_axis_xy_mm
+        # Angle from the arm's radial direction at home to pad +x. The mouse
+        # turns with shoulder_pan, so its forward axis keeps this angle to the
+        # radial direction wherever the arm is.
+        self._mouse_heading_rad = -math.atan2(home_rel[1], home_rel[0])
         self.max_radius_mm = float(self.config.get("max_radius_mm", 150.0))
         self.lift_mm = float(self.config.get("lift_mm", 50.0))
         self.position_tolerance_mm = float(
@@ -53,6 +59,8 @@ class MouseController:
         # the most recent move_polar / move_xy_mm call.
         self.last_traj_s = 0.0
         self.last_settle_s = 0.0
+        # True when the most recent move_mouse_mm re-homed before sliding.
+        self.last_rehomed = False
         self.virtual_click = bool(self.config.get("virtual_click", False))
         self._virtual_mouse: Any | None = None
         if self.virtual_click:
@@ -128,6 +136,73 @@ class MouseController:
             if remaining > self.position_tolerance_mm:
                 self.go_home()
 
+    def move_mouse_mm(self, forward_mm: float, left_mm: float) -> None:
+        """Slide the mouse by a displacement measured in its own frame.
+
+        ``forward_mm`` and ``left_mm`` are pad +x and +y at home. The mouse is
+        carried around the pan axis, so away from home its axes are turned by
+        the pan angle; the move is planned in that rotated frame. Sideways
+        travel is an arc about the pan axis (at constant radius it is a pure
+        pan rotation) and forward travel is a change of radius, which is what
+        the sensor reports as its own x and y.
+
+        A move that would leave the pad disk is made in one slide from home
+        instead of being split, because lifting mid-move costs accuracy.
+        """
+        self.last_traj_s = 0.0
+        self.last_settle_s = 0.0
+        self.last_rehomed = False
+        if math.hypot(forward_mm, left_mm) <= self.position_tolerance_mm:
+            return
+
+        target = self._mouse_target_xyz(forward_mm, left_mm)
+        if not self._on_pad(target):
+            self.go_home()
+            self.last_rehomed = True
+            target = self._mouse_target_xyz(forward_mm, left_mm)
+            if not self._on_pad(target):
+                lo, hi = 0.0, 1.0
+                for _ in range(30):
+                    mid = 0.5 * (lo + hi)
+                    if self._on_pad(self._mouse_target_xyz(mid * forward_mm, mid * left_mm)):
+                        lo = mid
+                    else:
+                        hi = mid
+                target = self._mouse_target_xyz(lo * forward_mm, lo * left_mm)
+
+        initial = list(self.arm.commanded_arm[:4])
+        start_rel = self.commanded_xyz_mm()[:2] - self.pan_axis_xy_mm
+        end_rel = target[:2] - self.pan_axis_xy_mm
+        turn_rad = math.atan2(end_rel[1], end_rel[0]) - math.atan2(start_rel[1], start_rel[0])
+        initial[0] += math.degrees(turn_rad) * self.kinematics.pan_axis_sign
+        self._move_to(target, initial_deg=initial)
+
+    def _mouse_target_xyz(self, forward_mm: float, left_mm: float) -> np.ndarray:
+        """Contact-height point reached by a mouse-frame move from the current goal."""
+        rel = self.commanded_xyz_mm()[:2] - self.pan_axis_xy_mm
+        r0 = math.hypot(rel[0], rel[1])
+        phi0 = math.atan2(rel[1], rel[0])
+        cos_h = math.cos(self._mouse_heading_rad)
+        sin_h = math.sin(self._mouse_heading_rad)
+        radial_mm = forward_mm * cos_h - left_mm * sin_h
+        tangential_mm = forward_mm * sin_h + left_mm * cos_h
+        r1 = r0 + radial_mm
+        if r1 <= 0.0:
+            raise ValueError("mouse move would cross the pan axis")
+        # Arc length swept on a path whose radius goes from r0 to r1.
+        phi1 = phi0 + tangential_mm / (0.5 * (r0 + r1))
+        return np.array(
+            [
+                self.pan_axis_xy_mm[0] + r1 * math.cos(phi1),
+                self.pan_axis_xy_mm[1] + r1 * math.sin(phi1),
+                self.contact_z_mm,
+            ]
+        )
+
+    def _on_pad(self, xyz_mm: np.ndarray) -> bool:
+        offset = xyz_mm[:2] - self.home_xyz_mm[:2]
+        return math.hypot(offset[0], offset[1]) <= self.max_radius_mm + 1e-6
+
     def go_home(self) -> None:
         """Lift, move above home, then drop onto home."""
         current = self.commanded_xyz_mm()
@@ -151,6 +226,7 @@ class MouseController:
         xyz_mm: Sequence[float],
         *,
         relative_to_home: bool = False,
+        initial_deg: Sequence[float] | None = None,
     ) -> None:
         target = np.asarray(xyz_mm, dtype=float).reshape(3)
         if relative_to_home:
@@ -159,7 +235,7 @@ class MouseController:
         current_arm = self.arm.commanded_arm
         target_active = self.kinematics.inverse(
             target,
-            initial_deg=current_arm[:4],
+            initial_deg=current_arm[:4] if initial_deg is None else initial_deg,
             tolerance_mm=self.position_tolerance_mm,
         )
 
