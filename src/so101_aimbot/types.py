@@ -10,10 +10,12 @@ from numpy.typing import NDArray
 
 @dataclass(frozen=True, slots=True)
 class Target:
-    """A detected circular target in ROI/screen pixel coordinates."""
+    """A detected circular target in ROI/screen pixel coordinates. Theta values indicate angles to project ray from center based on FOV"""
 
     x: float
     y: float
+    theta_x: float = -9999
+    theta_y: float = -9999
     confidence: float = 1.0
     radius_px: float = 0.0
 
@@ -52,76 +54,34 @@ class PerceptionResult:
     targets: list[Target] = field(default_factory=list)
     cursor: CursorState | None = None
     selected: Target | None = None
-    
+    theta_x_to_target: float = -9999
+    theta_y_to_target: float = -9999
     debug: dict[str, object] = field(default_factory=dict)
 
 
-
-
-class SharedState:
-    """Latest snapshot plus the timing marks both workers coordinate on."""
-
-    def __init__(self, session_info: SessionInfo | None = None) -> None:
-        self.session_info = session_info
-        self._cond = threading.Condition()
-        self._latest: Snapshot | None = None
-        self.kick = threading.Event()
-        self.stop = threading.Event()
-        self.motion_done_at = 0.0
-        self.last_click_at = -math.inf
-        self.error: BaseException | None = None
-
-    def publish(self, snapshot: Snapshot) -> None:
-        with self._cond:
-            new_seq = not self.self._latest is None or not self._latest.seq == snapshot.seq
-            self._latest = snapshot
-            self.session_info.snapshots.append[self._latest]
-            self._cond.notify_all()
-
-    def latest(self) -> Snapshot | None:
-        with self._cond:
-            return self._latest
-
-    def wait_for(
-        self,
-        *,
-        after: float,
-        min_seq: int = 0,
-        full: bool = False,
-        timeout: float | None = None,
-    ) -> Snapshot | None:
-        """Block until a snapshot captured at or after ``after`` is available.
-
-        Returns None on stop or timeout.
-        """
-        deadline = None if timeout is None else time.perf_counter() + timeout
-        with self._cond:
-            while not self.stop.is_set():
-                snap = self._latest
-                if (
-                    snap is not None
-                    and snap.captured_at >= after
-                    and snap.seq >= min_seq
-                    and (not full or snap.perception is not None)
-                ):
-                    return snap
-                wait_s = 0.1
-                if deadline is not None:
-                    remaining = deadline - time.perf_counter()
-                    if remaining <= 0.0:
-                        return None
-                    wait_s = min(wait_s, remaining)
-                self._cond.wait(wait_s)
-        return None
-
-    def fail(self, error: BaseException) -> None:
-        if self.error is None:
-            self.error = error
-        self.stop.set()
-        self.kick.set()
-        with self._cond:
-            self._cond.notify_all()
-
+@dataclass(frozen=True, slots=True)
+class MouseMoveToCommand:
+    x_mm: float = 0
+    y_mm: float = 0
+    z_mm: float = 0
+    relative_to_home: bool = False
+    shoulder_pan_current: float = -9999
+    shoulder_lift_current: float = -9999
+    elbow_flex_current: float = -9999
+    wrist_flex_current: float = -9999
+    shoulder_pan_target: float = -9999
+    shoulder_lift_target: float = -9999
+    elbow_flex_target: float = -9999
+    wrist_flex_target: float = -9999
+    shoulder_pan_command: float = -9999
+    shoulder_lift_command: float = -9999
+    elbow_flex_command: float = -9999
+    wrist_flex_command: float = -9999
+    command_time: float = -1
+    dt_s: float = -1
+    traj_s: float = -1
+    settle_s: float = -1
+    
 
 # @dataclass(frozen=True, slots=True)
 class Snapshot:

@@ -170,6 +170,7 @@ class ArmController:
         self._require_connected()
         self._reset_pid()
         self._arm_deg = self.read_arm()
+        
 
     def wait_until_settled(
         self,

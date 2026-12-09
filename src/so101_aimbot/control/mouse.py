@@ -16,12 +16,12 @@ from so101_aimbot.planning.pad_geometry import (
     ray_to_disk_boundary_mm,
 )
 from so101_aimbot.planning.ruckig_traj import JointLimits, run_joint_trajectory
-from so101_aimbot.types import MouseCommand
+from so101_aimbot.types import MouseCommand, MouseMoveToCommand
 
 
 class MouseController:
     """Move the mouse in pad coordinates and click with the gripper."""
-
+    move_to_commands: list[MouseMoveToCommand]
     def __init__(
         self,
         arm: ArmController,
@@ -62,6 +62,8 @@ class MouseController:
 
             self._virtual_mouse = Controller()
             self._virtual_button = Button.left
+        
+        self.move_to_commands = list[MouseMoveToCommand]
 
     def connect(self) -> None:
         if not self.arm.connected:
@@ -181,6 +183,29 @@ class MouseController:
         self.arm.wait_until_settled()
         self.last_traj_s += streamed - started
         self.last_settle_s += time.perf_counter() - streamed
+        move_result = MouseMoveToCommand(
+            x_mm= xyz_mm[0],
+            y_mm= xyz_mm[1],
+            z_mm= xyz_mm[2],
+            relative_to_home= relative_to_home,
+            shoulder_pan_current=current_arm[0],
+            shoulder_lift_current=current_arm[1],
+            elbow_flex_current=current_arm[2],
+            wrist_flex_current=current_arm[3],
+            shoulder_pan_target=target_active[0],
+            shoulder_lift_target=target_active[1],
+            elbow_flex_target=target_active[2],
+            wrist_flex_target=target_active[3],
+            shoulder_pan_command=command[0],
+            shoulder_lift_command=command[1],
+            elbow_flex_command=command[2],
+            wrist_flex_command=command[3],
+            command_time=streamed,
+            dt_s=self.dt_s,
+            traj_s=self.last_traj_s,
+            settle_s=self.last_settle_s,
+        )
+        self.move_to_commands.append(move_result)
 
 
 def execute_mouse_command(arm: ArmController, command: MouseCommand) -> None:

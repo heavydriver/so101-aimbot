@@ -15,9 +15,11 @@ def main() -> None:
     cam = Camera()
     session_info = SessionInfo(session_type="run_perception")
     perception_config = load_config("perception")
+    mouse_config = load_config("mouse")
     pipeline = Pipeline(
         session_info=session_info,
         perception_config=perception_config,
+        mouse_config=mouse_config,
         actuate=False)
     
     
@@ -40,7 +42,7 @@ def main() -> None:
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
     finally:
-        session_info.end_session()
+        pipeline.end_session()
         cam.release()
         cv2.destroyAllWindows()
 
@@ -53,11 +55,12 @@ def _draw_result(frame: np.ndarray, result: PerceptionResult, planned_command: M
         color = (0, 255, 255) if result.selected is target else (0, 255, 0)
         radius = max(1, int(round(target.radius_px)))
         cv2.circle(view, center, radius, color, 2)
+        extra_labels.append(f"x:{target.x} y:{target.y} theta_x: {target.theta_x} theta_y: {target.theta_y} ")
     if result.cursor is not None:
         cursor = (int(round(result.cursor.x)), int(round(result.cursor.y)))
         cv2.drawMarker(view, cursor, (0, 0, 255), cv2.MARKER_CROSS, 24, 2)
         if planned_command is not None:
-            f"dx: {planned_command.dx}  dy: {planned_command.dy}    click: {planned_command.click} at: {planned_command.executed_at}"
+            extra_labels.append(f"dx: {planned_command.dx}  dy: {planned_command.dy}    click: {planned_command.click} at: {planned_command.executed_at}")
             command_target = (round(result.cursor.x + planned_command.dx), round(result.cursor.y + planned_command.dy))
             cv2.drawMarker(view, command_target, (255,0,0), cv2.MARKER_DIAMOND, 12,2)
     label = f"targets {len(result.targets)}"
@@ -73,7 +76,7 @@ def _draw_result(frame: np.ndarray, result: PerceptionResult, planned_command: M
     for extra_label in extra_labels:
         lineCount += 1
         cv2.putText(
-            view, extra_label, (12, 28 + (20*lineCount)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255,240,240), 2
+            view, extra_label, (12, 28 + (20*lineCount)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255,240,240), 1
             )
     return view
 

@@ -1,10 +1,16 @@
 # Cursor pixels produced by one inch of physical mouse travel.
 # Measured with CPI and in-game sensitivity held fixed.
 # 1 inch of pad travel moves the cursor 800 pixels on both axes.
-# cursor_px_per_inch: 300
+cursor_dpi: 800
 
 cursor_px_per_inch_x: 208
 cursor_px_per_inch_y: 220
+
+#CoD Warzone defaults: 0.033° of turn per mouse count, 80° horizontal FOV at 16:9
+#let's assume vertical fov is the same (but calculated using ratio) for now
+in_game_fov: 80 
+in_game_degree_per_mouse_count: 0.033
+in_game_sensitivity: 0.1
 
 # for debugging purposes, user driven
 manual_mode: true

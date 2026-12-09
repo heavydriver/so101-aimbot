@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection, Cursor
-from time import time
-from so101_aimbot.types import Snapshot
+from time import perf_counter
+from so101_aimbot.types import Snapshot, MouseMoveToCommand
 from so101_aimbot.eval.metrics import SessionMetrics
 from so101_aimbot.config import load_config
 import traceback
@@ -21,7 +21,7 @@ SAVING_CONFIGS = ["camera", "mouse","robot", "perception"]
 class SessionInfo:
 
     session_id: int = 0
-    session_start: float = round(time() * 1000)
+    session_start: float = perf_counter()
     session_type: str = "default"  
     session_run_stats: str = ""
     
@@ -34,7 +34,8 @@ class SessionInfo:
     session_snapshots: list[SessionSnapshot] = []
     # TODO: only log errors real time (prevent shutdown without saving crashes)
     logs: list[SessionLog] = []
-        
+    mouse_move_to_commands: list[MouseMoveToCommand] = []
+    
     # TODO: get and save video file
     
     def __init__(self, session_type: str = "default") -> SessionInfo:
@@ -103,9 +104,14 @@ class SessionInfo:
         self.log_info(f"Ending session {self.session_id}...")
         conn = Connection(SESSIONS_DB)
         try:
+            self.log_debug("Updating run Stats")
             self.update_run_stats(conn)
-            self.save_logs(conn)
+            self.log_debug("Saving Snapshots and Detail")
             self.save_snapshots(conn)
+            self.log_debug("Saving Mouse Move To Commands")
+            self.save_mouse_move_to_commands(conn)
+            self.log_debug("Saving Logs")
+            self.save_logs(conn)
             
         except Exception as e:
             print(f"Error saving session end: {e} - {traceback.format_exc()}")
@@ -125,7 +131,10 @@ class SessionInfo:
                 session_type TEXT,
                 session_run_stats TEXT
             );
-            
+            """)
+        
+        cursor.executescript(
+            """    
             CREATE TABLE IF NOT EXISTS metric (
                 session_id INTEGER,
                 metric_name TEXT,
@@ -133,7 +142,10 @@ class SessionInfo:
                 FOREIGN KEY (session_id) references session(session_id),
                 PRIMARY KEY (session_id, metric_name)
             );
-            
+            """)
+        
+        cursor.executescript(
+            """    
             CREATE TABLE IF NOT EXISTS config (
                 session_id INTEGER,
                 config_file TEXT,
@@ -142,6 +154,10 @@ class SessionInfo:
                 FOREIGN KEY (session_id) references session(session_id),
                 PRIMARY KEY (session_id, config_file, config_name)
             );
+            """)
+        
+        cursor.executescript(
+            """    
             
             CREATE TABLE IF NOT EXISTS snapshot (
                 snapshot_id INTEGER,
@@ -151,21 +167,55 @@ class SessionInfo:
                 FOREIGN KEY (session_id) references session(session_id),
                 PRIMARY KEY (snapshot_id)
             );
-            
+            """)
+        
+        cursor.executescript(
+            """            
             CREATE TABLE IF NOT EXISTS snapshot_detail (
-                snapshot_detail_id INTEGER
+                snapshot_detail_id INTEGER,
                 snapshot_id INTEGER,
                 detail_type TEXT,
                 detail_value TEXT,
                 FOREIGN KEY (snapshot_id) references snapshot(snapshot_id),
                 PRIMARY KEY (snapshot_detail_id)
             );
-            
+            """)
+        
+        cursor.executescript(
+            """            
             CREATE TABLE IF NOT EXISTS log (
                 session_id INTEGER,
                 log_level TEXT,
                 session_time REAL,
                 message TEXT,
+                FOREIGN KEY (session_id) references session(session_id)
+            );
+            """)
+        
+        cursor.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS arm_move_to_command (
+                session_id INTEGER,
+                x_mm REAL,
+                y_mm REAL,
+                z_mm REAL,
+                relative_to_home INTEGER
+                shoulder_pan_current REAL,
+                shoulder_lift_current REAL,
+                elbow_flex_current REAL,
+                wrist_flex_current REAL,
+                shoulder_pan_target REAL,
+                shoulder_lift_target REAL,
+                elbow_flex_target REAL,
+                wrist_flex_target REAL,
+                shoulder_pan_command REAL,
+                shoulder_lift_command REAL,
+                elbow_flex_command REAL,
+                wrist_flex_command REAL,
+                command_time REAL,
+                dt_s REAL,
+                traj_s REAL,
+                settle_s REAL,
                 FOREIGN KEY (session_id) references session(session_id)
             );
             """)
@@ -231,6 +281,8 @@ class SessionInfo:
             if session_snapshot.snapshot.perception.targets.count() > 0:
                 num_targets = session_snapshot.snapshot.perception.targets.count()(str)                    
                 on_target = session_snapshot.snapshot.on_target(str)
+                target_theta_x = session_snapshot.snapshot.perception.selected.theta_x(str)
+                target_theta_y = session_snapshot.snapshot.perception.selected.theta_y(str)
                 target_x = session_snapshot.snapshot.perception.selected.x(str)
                 target_y = session_snapshot.snapshot.perception.selected.y(str)
                 target_confidence = session_snapshot.snapshot.perception.selected.confidence(str)
@@ -238,6 +290,8 @@ class SessionInfo:
                 
                 snapshot_details.append(SnapshotDetail(id, "num_targets", num_targets))
                 snapshot_details.append(SnapshotDetail(id, "on_target", on_target))
+                snapshot_details.append(SnapshotDetail(id, "target_theta_x", target_theta_x))
+                snapshot_details.append(SnapshotDetail(id, "target_theta_y", target_theta_y))
                 snapshot_details.append(SnapshotDetail(id, "target_x", target_x))
                 snapshot_details.append(SnapshotDetail(id, "target_y", target_y))
                 snapshot_details.append(SnapshotDetail(id, "target_confidence", target_confidence))
@@ -263,7 +317,85 @@ class SessionInfo:
                     (id, detail.detail_type, detail.detail_value)
                 )
         conn.commit()
+    
+    def save_mouse_move_to_commands(self, conn: Connection) -> None:
+        cursor: Cursor = conn.cursor()
+        for move_to_command in self.mouse_move_to_commands:
+            cursor.execute(
+                """ 
+                INSERT INTO arm_move_to_command (
+                    session_id INTEGER,
+                    x_mm REAL,
+                    y_mm REAL,
+                    z_mm REAL,
+                    relative_to_home INTEGER
+                    shoulder_pan_current REAL,
+                    shoulder_lift_current REAL,
+                    elbow_flex_current REAL,
+                    wrist_flex_current REAL,
+                    shoulder_pan_target REAL,
+                    shoulder_lift_target REAL,
+                    elbow_flex_target REAL,
+                    wrist_flex_target REAL,
+                    shoulder_pan_command REAL,
+                    shoulder_lift_command REAL,
+                    elbow_flex_command REAL,
+                    wrist_flex_command REAL,
+                    command_time REAL,
+                    dt_s REAL,
+                    traj_s REAL,
+                    settle_s REAL
+                )
+                VALUES(
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?,
+                    ?
+                )
+                """,
+                (
+                    self.session_id,
+                    mouse_move_to_command.x_mm,
+                    mouse_move_to_command.y_mm,
+                    mouse_move_to_command.z_mm,
+                    mouse_move_to_command.relative_to_home,
+                    mouse_move_to_command.shoulder_pan_current,
+                    mouse_move_to_command.shoulder_lift_current,
+                    mouse_move_to_command.elbow_flex_current,
+                    mouse_move_to_command.wrist_flex_current,
+                    mouse_move_to_command.shoulder_pan_target,
+                    mouse_move_to_command.shoulder_lift_target,
+                    mouse_move_to_command.elbow_flex_target,
+                    mouse_move_to_command.wrist_flex_target,
+                    mouse_move_to_command.shoulder_pan_command,
+                    mouse_move_to_command.shoulder_lift_command,
+                    mouse_move_to_command.elbow_flex_command,
+                    mouse_move_to_command.wrist_flex_command,
+                    mouse_move_to_command.command_time,
+                    mouse_move_to_command.dt_s,
+                    mouse_move_to_command.traj_s,
+                    mouse_move_to_command.settle_s
+                )
+            )
             
+        conn.commit()
 # endregion 
 
 class SessionLog:    
@@ -278,13 +410,14 @@ class SessionLog:
         self.session_start = session_start
         self.log_level = log_level
         self.message = message
-        self.timestamp = time() * 1000
+        self.timestamp = perf_counter()
         
     @property
     def session_time(self) -> float:
         """Return the elapsed time since the session started in milliseconds."""
         return self.timestamp - self.session_start
 
+    
 
 class ConfigRecord:
     session_id: int = 0
@@ -307,7 +440,7 @@ class SessionSnapshot:
     
     def __init__(self, snapshot: Snapshot):
         self.snapshot = snapshot
-        self.timestamp = time() * 1000
+        self.timestamp = perf_counter()
         self.snapshot_seq = snapshot.seq
         self.capture_time = snapshot.captured_at
         

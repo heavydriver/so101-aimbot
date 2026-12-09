@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+
 from so101_aimbot.config import load_config
 from so101_aimbot.eval.session import SessionInfo
 from so101_aimbot.control.arm import ArmController
@@ -33,7 +34,7 @@ from so101_aimbot.perception.detect import (
 )
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 from so101_aimbot.perception.select import select_nearest_target
-from so101_aimbot.planning.trajectory import plan_mouse_command
+from so101_aimbot.planning.calibrate import pixel_delta_to_mouse_mm
 from so101_aimbot.types import (
     CursorState,
     FrameBundle,
@@ -162,18 +163,19 @@ class Pipeline:
 
     def __init__(
         self,
-        session_info: SessionInfo | None = None,
+        session_info: SessionInfo,
         arm: ArmController | None = None,
         mouse: MouseController | None = None,
         *,
-        perception_config: dict[str, Any] | None = None,
+        perception_config: dict[str, Any],
         robot_config: dict[str, Any] | None = None,
         mouse_config: dict[str, Any] | None = None,
         actuate: bool = False,
     ) -> None:
+        self.session_info = session_info
         self.perception_config = perception_config
-        self.robot_config = robot_config 
-        self.mouse_config = mouse_config 
+        self.robot_config = robot_config
+        self.mouse_config = mouse_config
         self.mouse = mouse
         if self.mouse is None and arm is not None:
             self.mouse = MouseController(arm, robot_config=self.robot_config, mouse_config=self.mouse_config)
@@ -211,18 +213,7 @@ class Pipeline:
             small = cv2.resize(work, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         sx = work.shape[1] / small.shape[1]
         sy = work.shape[0] / small.shape[0]
-
-        offset_x = float(cfg.get("target_offset_x", 0.0))
-        offset_y = float(cfg.get("target_offset_y", 0.0))
-        targets = [
-            Target(
-                x=t.x * sx + offset_x,
-                y=t.y * sy + offset_y,
-                confidence=t.confidence,
-                radius_px=t.radius_px * sy,
-            )
-            for t in detect_targets(small, config=cfg)
-        ]
+        
         cursor: CursorState | None
         if cfg.get("cursor_mode", "detect") == "center":
             cursor = center_cursor(work, config=cfg)
@@ -230,7 +221,30 @@ class Pipeline:
             cursor = detect_cursor(small, config=cfg)
             if cursor is not None:
                 cursor = CursorState(x=cursor.x * sx, y=cursor.y * sy)
+        
+        #targets
+        offset_x = float(cfg.get("target_offset_x", 0.0))
+        offset_y = float(cfg.get("target_offset_y", 0.0))
+        
+        fov = float(self.mouse_config.get("in_game_fov", 80))
+        pixel_theta_x_ratio = fov / work.shape[1] 
+        pixel_theta_y_ratio = pixel_theta_x_ratio #assume degree movements are based on horizontal FOV for now
+        
+        targets = [
+            Target(
+                x=t.x * sx + offset_x,
+                y=t.y * sy + offset_y,
+                theta_x= ((t.x * sx + offset_x) - cursor.x) * pixel_theta_x_ratio,
+                theta_y= ((t.y * sy + offset_y) - cursor.y) * pixel_theta_y_ratio,
+                confidence=t.confidence,
+                radius_px=t.radius_px * sy,
+            )
+            for t in detect_targets(small, config=cfg)
+        ]
+
+
         selected = select_nearest_target(targets, cursor)
+
         return (
             FrameBundle(raw=frame, warped=warped),
             PerceptionResult(targets=targets, cursor=cursor, selected=selected),
@@ -246,10 +260,9 @@ class Pipeline:
 
     # ------------------------------------------------------------------ planning
 
-    @staticmethod
-    def plan_perception(perception: PerceptionResult) -> MouseCommand | None:
+    def plan_perception(self, perception: PerceptionResult) -> MouseCommand | None:
         """Convert target-minus-cursor pixels into mouse-pad millimetres."""
-        command = plan_mouse_command(perception.cursor, perception.selected)
+        command = self.plan_mouse_command(perception.cursor, perception.selected)
         if command is not None and (
             abs(command.dx) <= CLICK_TOLERANCE_MM and abs(command.dy) <= CLICK_TOLERANCE_MM
         ):
@@ -261,6 +274,29 @@ class Pipeline:
         _, perception = self.perceive(frame)
         self.shared.latest()
         return self.plan_perception(perception)
+
+    def plan_mouse_command(
+        self,
+        cursor: CursorState | None,
+        target: Target | None,
+    ) -> MouseCommand | None:
+        """Move toward `target`; click only when the observed cursor is inside it."""
+        if cursor is None or target is None:
+            return None
+        
+        dpi =  int(self.mouse_config.get("cursor_dpi", 800))
+        dpmm = dpi / 25.4 
+        degree_per_mouse_count = float(self.mouse_config.get("in_game_degree_per_mouse_count", 0.033))
+        
+        dx_mm = target.theta_x / degree_per_mouse_count / dpmm
+        dy_mm = target.theta_y / degree_per_mouse_count / dpmm
+        
+        dx_px = target.x - cursor.x
+        dy_px = target.y - cursor.y
+        # dx_mm, dy_mm = pixel_delta_to_mouse_mm(dx_px, dy_px)
+        
+        cursor_is_inside = math.hypot(dx_px, dy_px) <= target.radius_px
+        return MouseCommand(dx=dx_mm, dy=dy_mm, click=cursor_is_inside)
 
     # ------------------------------------------------------------------ control
 
@@ -275,25 +311,25 @@ class Pipeline:
         """Move, wait for the controller to settle, and then click."""
         if not self.actuate:
             return
-        
-        
+
+
         if self.mouse is None:
             raise RuntimeError("No mouse controller is configured")
-        
+
 
         # MouseCommand is already expressed in the controller's pad axes.
         # move_xy_mm is synchronous and waits for the arm to settle.
         if abs(command.dx) > 1e-9 or abs(command.dy) > 1e-9:
             self.mouse.move_xy_mm(-command.dy, -command.dx)
 
-        
-        if self.mouse_config.get("virtual_click", False): 
+
+        if self.mouse_config.get("virtual_click", False):
             return
-        
+
         # This is deliberately after the blocking move.
         if command.click:
             self.mouse.click(on_pressed=on_pressed)
-            
+
 
     def run_once(self, frame: NDArray[np.uint8]) -> PipelineStep:
         """Process and, when enabled, execute one target from one frame."""
@@ -301,7 +337,7 @@ class Pipeline:
         command = self.plan_perception(perception)
         if command is not None:
             self.execute(command)
-        
+
         return PipelineStep(frames=frames, perception=perception, command=command)
 
     def tick(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
@@ -347,6 +383,13 @@ class Pipeline:
     def raise_if_failed(self) -> None:
         if self.shared.error is not None:
             raise self.shared.error
+
+    def end_session(self) -> None:
+        if self.session_info is not None:
+            if self.mouse is not None:
+                self.session_info.mouse_move_to_commands = self.mouse.move_to_commands
+            self.session_info.end_session()
+
 
 
 class PerceptionWorker(threading.Thread):
@@ -416,7 +459,7 @@ class ControlWorker(threading.Thread):
         except BaseException as error:  # noqa: BLE001
             self.pipeline.shared.fail(error)
         finally:
-            self.pipeline.shared.session_info
+            self.pipeline.shared.session_info.session_run_stats = self.stats.summary()
             print(self.stats.summary())
 
     def _step(self) -> None:
