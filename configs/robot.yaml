@@ -12,6 +12,9 @@ home_arm_deg:
 max_radius_mm: 120.0
 lift_mm: 15.0
 position_tolerance_mm: 0.1
+click_within_px: 10.0
+short_move_px: 150.0
+short_move_gain: 0.9
 servo_p_coefficient: 72
 servo_d_coefficient: 72
 settle_poll_s: 0.01

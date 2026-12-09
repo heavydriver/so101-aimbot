@@ -273,11 +273,29 @@ class Pipeline:
     def plan_perception(self, perception: PerceptionResult) -> MouseCommand | None:
         """Convert target-minus-cursor pixels into mouse-pad millimetres."""
         click_radius_ratio = float(self.perception_config.get("click_radius_ratio", 0.8))
-        return plan_mouse_command(
+        command = plan_mouse_command(
             perception.cursor,
             perception.selected,
             click_radius_ratio=click_radius_ratio,
         )
+        if command is None or command.click:
+            return command
+
+        assert perception.cursor is not None and perception.selected is not None
+        dx_px = abs(perception.selected.x - perception.cursor.x)
+        dy_px = abs(perception.selected.y - perception.cursor.y)
+
+        cfg = self.robot_config
+        click_within_px = float(cfg.get("click_within_px", 0.0))
+        if dx_px < click_within_px and dy_px < click_within_px:
+            return MouseCommand(dx=0.0, dy=0.0, click=True)
+
+        # Short horizontal moves tend to undershoot, so they are boosted.
+        short_move_px = float(cfg.get("short_move_px", 0.0))
+        short_move_gain = float(cfg.get("short_move_gain", 1.0))
+        if dx_px < short_move_px:
+            command.dx *= short_move_gain
+        return command
 
     def plan(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
         """Plan from a frame without moving the robot."""
