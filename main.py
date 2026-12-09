@@ -73,9 +73,9 @@ def main() -> None:
     arm = ArmController(config=robot_config)
     mouse = MouseController(arm, robot_config=robot_config, mouse_config=mouse_config)
     pipeline: Pipeline | None = None
-    actuate = not bool(robot_config.get("dry_run"), False);
+    dry_run = bool(robot_config.get("dry_run", False))
     session_type = "run_aimbot"
-    if(not actuate)
+    if dry_run:
         session_type = "dry_run"
 
     session_info = SessionInfo(session_type=session_type)
@@ -86,7 +86,7 @@ def main() -> None:
         pipeline = Pipeline(
             mouse=mouse,
             robot_config=robot_config,
-            actuate=actuate,
+            actuate=not dry_run,
         )
         pipeline.start(camera_factory=Camera)
 
