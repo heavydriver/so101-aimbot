@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from so101_aimbot.perception.detect import detect_cursor, detect_targets
+from so101_aimbot.perception.detect import center_on_target, detect_cursor, detect_targets
 from so101_aimbot.perception.preprocess import find_game_corners, warp_game_region
 
 
@@ -85,6 +85,24 @@ def test_detect_cursor_ignores_round_highlight() -> None:
     frame = np.full((540, 960, 3), 90, dtype=np.uint8)
     cv2.circle(frame, (480, 270), 8, (255, 255, 255), thickness=-1)
     assert detect_cursor(frame, config=_perception_config()) is None
+
+
+def test_center_on_target_accepts_centered_target_and_rejects_edge() -> None:
+    magenta = tuple(int(c) for c in cv2.cvtColor(np.uint8([[[150, 200, 220]]]), cv2.COLOR_HSV2BGR)[0, 0])
+    cfg = {
+        **_perception_config(),
+        "center_check_half_px": 16,
+        "center_check_min_fraction": 0.8,
+    }
+
+    centered = np.full((540, 960, 3), (40, 30, 20), dtype=np.uint8)
+    cv2.circle(centered, (480, 270), 40, magenta, thickness=-1)
+    assert center_on_target(centered, config=cfg) is True
+
+    edge = np.full((540, 960, 3), (40, 30, 20), dtype=np.uint8)
+    # Place sphere so crosshair sits right on its left rim.
+    cv2.circle(edge, (520, 270), 40, magenta, thickness=-1)
+    assert center_on_target(edge, config=cfg) is False
 
 
 def _perception_config() -> dict:

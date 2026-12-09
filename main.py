@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 # temporary work around
+import argparse
 import os
 import threading
+import time
 
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
@@ -54,7 +56,24 @@ def draw_overlay(snap: Snapshot, config: dict) -> NDArray[np.uint8]:
     return view
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the threaded SO-101 aimbot.")
+    parser.add_argument(
+        "--no-display",
+        action="store_true",
+        help="Disable the OpenCV preview window to minimize CPU/GIL overhead.",
+    )
+    parser.add_argument(
+        "--preview-fps",
+        type=float,
+        default=15.0,
+        help="Max FPS for the OpenCV preview window (default: 15).",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
+    args = parse_args()
     robot_config = load_config("robot")
     arm = ArmController(config=robot_config)
     mouse = MouseController(arm, config=robot_config)
@@ -82,18 +101,28 @@ def main() -> None:
 
         shown_seq = -1
         shown_full = False
+        min_frame_interval = (
+            1.0 / max(args.preview_fps, 1.0) if not args.no_display else 0.0
+        )
+        last_shown_at = 0.0
         while pipeline.running and not quit_event.is_set():
-            snap = pipeline.latest()
-            if snap is not None and (
-                snap.seq != shown_seq
-                or (snap.perception is not None and not shown_full)
-            ):
-                shown_seq = snap.seq
-                shown_full = snap.perception is not None
-                # cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
-                # cv2.moveWindow(WINDOW_NAME, 0, 0)
-                # cv2.setWindowProperty(WINDOW_NAME, cv2.WND_PROP_TOPMOST, 1)
-                cv2.imshow(WINDOW_NAME, draw_overlay(snap, pipeline.perception_config))
+            if args.no_display:
+                time.sleep(0.02)
+                continue
+            now = time.perf_counter()
+            if now - last_shown_at >= min_frame_interval:
+                snap = pipeline.latest()
+                if snap is not None and (
+                    snap.seq != shown_seq
+                    or (snap.perception is not None and not shown_full)
+                ):
+                    shown_seq = snap.seq
+                    shown_full = snap.perception is not None
+                    last_shown_at = now
+                    cv2.imshow(
+                        WINDOW_NAME,
+                        draw_overlay(snap, pipeline.perception_config),
+                    )
             cv2.waitKey(1)
         quit_listener.stop()
         pipeline.raise_if_failed()
@@ -106,7 +135,8 @@ def main() -> None:
             # the perception thread releases the camera itself.
             pipeline.join(timeout=10.0)
         arm.disconnect()
-        cv2.destroyAllWindows()
+        if not args.no_display:
+            cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":

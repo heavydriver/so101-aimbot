@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from so101_aimbot.pipeline import Pipeline
+from so101_aimbot.pipeline import ControlWorker, Pipeline, Snapshot
 from so101_aimbot.planning.calibrate import pixel_delta_to_mouse_mm
 from so101_aimbot.types import CursorState, FrameBundle, PerceptionResult, Target
 
@@ -13,6 +13,8 @@ from so101_aimbot.types import CursorState, FrameBundle, PerceptionResult, Targe
 class FakeMouse:
     def __init__(self) -> None:
         self.events: list[tuple[str, float, float] | tuple[str]] = []
+        self.last_traj_s = 0.0
+        self.last_settle_s = 0.0
 
     def move_xy_mm(self, dx_mm: float, dy_mm: float) -> None:
         self.events.append(("move", dx_mm, dy_mm))
@@ -117,3 +119,94 @@ def test_run_once_does_nothing_without_cursor_or_target(
 
     assert step.command is None
     assert mouse.events == []
+
+
+def test_control_worker_never_blind_clicks_when_off_target_after_corrections() -> None:
+    mouse = FakeMouse()
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 1, "frame_delay_s": 0.0, "click_radius_ratio": 0.8},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    off_target = PerceptionResult(
+        targets=[Target(200.0, 100.0, radius_px=20.0)],
+        cursor=CursorState(100.0, 100.0),
+        selected=Target(200.0, 100.0, radius_px=20.0),
+    )
+    snapshots = iter(
+        Snapshot(seq=i, captured_at=float(i), frame=frame, on_target=False, perception=off_target)
+        for i in range(1, 6)
+    )
+    worker._look = lambda *, allow_quick: next(snapshots, None)  # type: ignore[method-assign]
+
+    worker._step()
+
+    assert [e[0] for e in mouse.events] == ["move", "move"]
+    assert worker.stats.clicks == 0
+    assert worker.stats.aborted == 1
+
+
+def test_control_worker_waits_for_stable_frame_before_correcting() -> None:
+    mouse = FakeMouse()
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 1, "frame_delay_s": 0.0, "stable_tol_px": 6.0},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    target = Target(200.0, 100.0, radius_px=20.0)
+
+    def seen(cursor_x: float) -> PerceptionResult:
+        return PerceptionResult(targets=[target], cursor=CursorState(cursor_x, 100.0), selected=target)
+
+    snapshots = iter(
+        [
+            Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False, perception=seen(100.0)),
+            # Stale frame still shows the pre-move cursor, then the display catches up.
+            Snapshot(seq=2, captured_at=2.0, frame=frame, on_target=False, perception=seen(100.0)),
+            Snapshot(seq=3, captured_at=3.0, frame=frame, on_target=False, perception=seen(198.0)),
+            Snapshot(seq=4, captured_at=4.0, frame=frame, on_target=False, perception=seen(198.0)),
+        ]
+    )
+    worker._look = lambda *, allow_quick: next(snapshots, None)  # type: ignore[method-assign]
+
+    worker._step()
+
+    assert [e[0] for e in mouse.events] == ["move", "click"]
+    assert worker.stats.aborted == 0
+
+
+def test_control_worker_clicks_immediately_when_post_move_quick_check_is_on_target() -> None:
+    mouse = FakeMouse()
+    pipeline = Pipeline(
+        mouse=mouse,  # type: ignore[arg-type]
+        perception_config={"max_corrections": 2, "frame_delay_s": 0.0, "click_radius_ratio": 0.8},
+        robot_config={},
+        actuate=True,
+    )
+    worker = ControlWorker(pipeline)
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    off_target = PerceptionResult(
+        targets=[Target(200.0, 100.0, radius_px=20.0)],
+        cursor=CursorState(100.0, 100.0),
+        selected=Target(200.0, 100.0, radius_px=20.0),
+    )
+    snapshots = iter(
+        [
+            Snapshot(seq=1, captured_at=1.0, frame=frame, on_target=False, perception=off_target),
+            # Quick post-move snapshot confirms on_target without needing full perception.
+            Snapshot(seq=2, captured_at=2.0, frame=frame, on_target=True, perception=None),
+        ]
+    )
+    worker._look = lambda *, allow_quick: next(snapshots, None)  # type: ignore[method-assign]
+
+    worker._step()
+
+    assert [e[0] for e in mouse.events] == ["move", "click"]
+    assert worker.stats.clicks == 1
+    assert worker.stats.aborted == 0

@@ -162,15 +162,17 @@ def center_on_target(
     *,
     config: dict[str, Any] | None = None,
 ) -> bool:
-    """Return True when the patch under the center crosshair is mostly purple.
+    """Return True when the crosshair is well inside a purple target.
 
     Only a small square around the crosshair is examined, so this is cheap
-    enough to run before full target detection on every frame.
+    enough to run before full target detection on every frame. Requiring both
+    a high overall purple fraction and coverage in all four quadrants prevents
+    clicking when the crosshair sits on a target's rim.
     """
     cfg = config if config is not None else load_config("perception")
     height, width = frame.shape[:2]
     scale = height / float(cfg.get("reference_height", 540))
-    half = max(2, int(round(float(cfg.get("center_check_half_px", 12)) * scale)))
+    half = max(2, int(round(float(cfg.get("center_check_half_px", 16)) * scale)))
     cursor = center_cursor(frame, config=cfg)
     cx, cy = int(round(cursor.x)), int(round(cursor.y))
     x0, x1 = max(0, cx - half), min(width, cx + half + 1)
@@ -183,8 +185,25 @@ def center_on_target(
     lower = np.array(cfg.get("target_hsv_lower", [128, 40, 70]), dtype=np.uint8)
     upper = np.array(cfg.get("target_hsv_upper", [172, 255, 255]), dtype=np.uint8)
     mask = cv2.inRange(hsv, lower, upper)
+    min_fraction = float(cfg.get("center_check_min_fraction", 0.8))
     fraction = float(np.count_nonzero(mask)) / float(mask.size)
-    return fraction >= float(cfg.get("center_check_min_fraction", 0.1))
+    if fraction < min_fraction:
+        return False
+
+    # Ensure target pixels surround the crosshair on all four sides (not an edge).
+    mh, mw = mask.shape
+    mid_y, mid_x = mh // 2, mw // 2
+    if mid_y > 0 and mid_x > 0:
+        quad_min = min(0.5, min_fraction * 0.65)
+        quadrants = (
+            mask[:mid_y, :mid_x],
+            mask[:mid_y, mid_x:],
+            mask[mid_y:, :mid_x],
+            mask[mid_y:, mid_x:],
+        )
+        if any(float(np.count_nonzero(q)) / float(q.size) < quad_min for q in quadrants):
+            return False
+    return True
 
 
 def _scene_is_game(frame: NDArray[np.uint8], cfg: dict[str, Any]) -> bool:

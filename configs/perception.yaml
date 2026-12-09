@@ -24,7 +24,7 @@ screen_min_area_ratio: 0.25
 
 # Detection runs on the frame resized by this factor (1.0 = full size); results
 # are scaled back to full-size pixels. Size thresholds follow reference_height.
-detect_scale: 0.5
+detect_scale: 0.35
 # Aim-point offset from the detected sphere core, in full-size frame pixels.
 target_offset_x: 0.0
 target_offset_y: 0.0
@@ -61,14 +61,19 @@ cursor_mode: center
 cursor_offset_x: 0.0
 cursor_offset_y: 0.0
 # Fast on-target check: fraction of purple pixels in a square of this half
-# size (at reference_height) around the crosshair. Too low and the crosshair
-# on a sphere's rim clicks and misses; too high and near-center hits wait for
-# another move.
-center_check_half_px: 12
-center_check_min_fraction: 0.3
+# size (at reference_height) around the crosshair. Requiring 80% purple plus
+# coverage in all four quadrants prevents edge clicks.
+center_check_half_px: 16
+center_check_min_fraction: 0.8
+# Geometric click gate: cursor must be within this fraction of target.radius_px.
+click_radius_ratio: 0.8
 # Per target: move, then up to max_corrections correction moves (each from a
 # fresh frame) until the crosshair is on it, then click.
 max_corrections: 2
 # Only use frames grabbed at least this long after the arm settles or clicks,
 # so display latency does not show the cursor where it was mid-move.
 frame_delay_s: 0.03
+# Corrections are planned only once two consecutive frames agree on the
+# cursor-to-target offset within this many pixels (up to max_stable_frames).
+stable_tol_px: 6.0
+max_stable_frames: 4

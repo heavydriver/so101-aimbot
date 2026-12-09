@@ -41,9 +41,6 @@ from so101_aimbot.types import (
     Target,
 )
 
-CLICK_TOLERANCE_MM = 2.0
-
-
 class FrameSource(Protocol):
     def read_latest(self, *, drain: int = ...) -> NDArray[np.uint8]: ...
 
@@ -82,18 +79,34 @@ class RunStats:
     clicks: int = 0
     center_clicks: int = 0
     moves: int = 0
+    aborted: int = 0
     suspect_misclicks: int = 0
     latency_s: float = 0.0
     traj_s: float = 0.0
     settle_s: float = 0.0
+    last_click_at: float | None = None
+    click_interval_s: float = 0.0
+    click_intervals: int = 0
+
+    def record_click(self, now: float) -> None:
+        if self.last_click_at is not None:
+            self.click_interval_s += now - self.last_click_at
+            self.click_intervals += 1
+        self.last_click_at = now
+        self.clicks += 1
 
     def summary(self) -> str:
         elapsed = time.perf_counter() - self.started_at
         moves = max(self.moves, 1)
+        c2c = (
+            f", {1e3 * self.click_interval_s / self.click_intervals:.0f}ms click-to-click"
+            if self.click_intervals > 0
+            else ""
+        )
         return (
             f"[stats] {elapsed:.1f}s  clicks={self.clicks} "
-            f"({self.clicks / max(elapsed, 1e-9):.2f}/s, center={self.center_clicks}, "
-            f"suspect misses={self.suspect_misclicks})  "
+            f"({self.clicks / max(elapsed, 1e-9):.2f}/s{c2c}, center={self.center_clicks}, "
+            f"aborted={self.aborted}, suspect misses={self.suspect_misclicks})  "
             f"moves={self.moves} ({self.moves / max(self.clicks, 1):.2f}/click)  "
             f"avg per move: frame age={1e3 * self.latency_s / moves:.0f}ms "
             f"traj={1e3 * self.traj_s / moves:.0f}ms "
@@ -257,15 +270,14 @@ class Pipeline:
 
     # ------------------------------------------------------------------ planning
 
-    @staticmethod
-    def plan_perception(perception: PerceptionResult) -> MouseCommand | None:
+    def plan_perception(self, perception: PerceptionResult) -> MouseCommand | None:
         """Convert target-minus-cursor pixels into mouse-pad millimetres."""
-        command = plan_mouse_command(perception.cursor, perception.selected)
-        if command is not None and (
-            abs(command.dx) <= CLICK_TOLERANCE_MM and abs(command.dy) <= CLICK_TOLERANCE_MM
-        ):
-            command.click = True
-        return command
+        click_radius_ratio = float(self.perception_config.get("click_radius_ratio", 0.8))
+        return plan_mouse_command(
+            perception.cursor,
+            perception.selected,
+            click_radius_ratio=click_radius_ratio,
+        )
 
     def plan(self, frame: NDArray[np.uint8]) -> MouseCommand | None:
         """Plan from a frame without moving the robot."""
@@ -403,6 +415,10 @@ class ControlWorker(threading.Thread):
         # can still show the cursor where it was mid-move.
         self.frame_delay_s = float(cfg.get("frame_delay_s", 0.03))
         self.max_corrections = int(cfg.get("max_corrections", 2))
+        # A correction is only planned once two consecutive frames agree on the
+        # cursor-to-target offset; otherwise the display is still catching up.
+        self.stable_tol_px = float(cfg.get("stable_tol_px", 6.0))
+        self.max_stable_frames = int(cfg.get("max_stable_frames", 4))
         self._min_seq = 0
         self._just_clicked = False
         self.stats = RunStats()
@@ -439,24 +455,33 @@ class ControlWorker(threading.Thread):
         command = self.pipeline.plan_perception(perception)
         if command is None:
             return
+        if command.click:
+            self._click("already on target")
+            return
         self._move(command, perception, snap, label="target")
 
-        for _ in range(self.max_corrections):
-            if command.click:
-                break
-            snap = self._look(allow_quick=True)
+        # Always verify on a fresh post-move frame before clicking. Never click
+        # blindly after exhausting corrections.
+        for attempt in range(self.max_corrections + 1):
+            snap = self._look_stable()
             if snap is None:
                 return
             if snap.on_target:
-                break
+                self._click("verified on target")
+                return
             assert snap.perception is not None
             command = self.pipeline.plan_perception(snap.perception)
             if command is None:
                 # The target vanished (timed out or was hit); start over.
                 return
+            if command.click:
+                self._click("verified inside core")
+                return
+            if attempt >= self.max_corrections:
+                self.stats.aborted += 1
+                print("abort (off target after move)")
+                return
             self._move(command, snap.perception, snap, label="  correct")
-
-        self._click("after move")
 
     def _look(self, *, allow_quick: bool) -> Snapshot | None:
         """Wait for a frame grabbed after the arm settled and the display caught up.
@@ -474,6 +499,25 @@ class ControlWorker(threading.Thread):
             if snap is None:
                 return None
         self._min_seq = snap.seq + 1
+        return snap
+
+    def _look_stable(self) -> Snapshot | None:
+        """Like ``_look``, but wait until the cursor offset stops changing.
+
+        An on-target frame returns at once. Otherwise up to
+        ``max_stable_frames`` later frames are read until two in a row agree,
+        so a frame still showing the pre-move cursor never drives a correction.
+        """
+        snap = self._look(allow_quick=True)
+        for _ in range(self.max_stable_frames):
+            if snap is None or snap.on_target:
+                return snap
+            nxt = self._look(allow_quick=True)
+            if nxt is None or nxt.on_target:
+                return nxt
+            if _offsets_agree(snap.perception, nxt.perception, self.stable_tol_px):
+                return nxt
+            snap = nxt
         return snap
 
     def _move(
@@ -510,7 +554,7 @@ class ControlWorker(threading.Thread):
             MouseCommand(dx=0.0, dy=0.0, click=True),
             on_pressed=self._on_pressed,
         )
-        self.stats.clicks += 1
+        self.stats.record_click(time.perf_counter())
         if reason == "center on target":
             self.stats.center_clicks += 1
         print(f"click ({reason})")
@@ -522,6 +566,26 @@ class ControlWorker(threading.Thread):
         shared.motion_done_at = now
         self._just_clicked = True
         shared.kick.set()
+
+
+def _offsets_agree(
+    a: PerceptionResult | None,
+    b: PerceptionResult | None,
+    tol_px: float,
+) -> bool:
+    """True when both frames put the selected target at the same cursor offset.
+
+    A missing cursor or target counts as agreement so the caller acts on it.
+    """
+    if a is None or b is None:
+        return True
+    if a.cursor is None or a.selected is None or b.cursor is None or b.selected is None:
+        return True
+    adx = a.selected.x - a.cursor.x
+    ady = a.selected.y - a.cursor.y
+    bdx = b.selected.x - b.cursor.x
+    bdy = b.selected.y - b.cursor.y
+    return math.hypot(adx - bdx, ady - bdy) <= tol_px
 
 
 def _without_center_targets(perception: PerceptionResult) -> PerceptionResult:
