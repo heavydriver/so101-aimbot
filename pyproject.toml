@@ -5,7 +5,7 @@ description = "SO-101 robotic arm playing Gridshot via perception â†’ planning â
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "lerobot[feetech]>=0.6.0",
+    "lerobot[feetech]>=0.6.0, <0.7.0",
     "mss>=9.0",
     "pyyaml>=6.0",
     "ruckig>=0.19.4",

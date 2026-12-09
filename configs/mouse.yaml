@@ -3,5 +3,5 @@
 # 1 inch of pad travel moves the cursor 800 pixels on both axes.
 # cursor_px_per_inch: 300
 
-cursor_px_per_inch_x: 208
+cursor_px_per_inch_x: 230
 cursor_px_per_inch_y: 220

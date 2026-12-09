@@ -18,7 +18,7 @@ from so101_aimbot.control import ArmController, MouseController
 from so101_aimbot.perception import Camera
 from so101_aimbot.pipeline import Pipeline, Snapshot
 
-WINDOW_NAME = "SO-101 Aimbot"
+WINDOW_NAME = "perception"
 
 
 def wait_for_enter() -> None:
@@ -90,6 +90,9 @@ def main() -> None:
             ):
                 shown_seq = snap.seq
                 shown_full = snap.perception is not None
+                # cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
+                # cv2.moveWindow(WINDOW_NAME, 0, 0)
+                # cv2.setWindowProperty(WINDOW_NAME, cv2.WND_PROP_TOPMOST, 1)
                 cv2.imshow(WINDOW_NAME, draw_overlay(snap, pipeline.perception_config))
             cv2.waitKey(1)
         quit_listener.stop()
