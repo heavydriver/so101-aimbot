@@ -31,6 +31,8 @@ pixi run python scripts/run_calibration.py --mouse-mm 25.4 --cursor-px 800
 
 ```bash
 pixi run main
+OR
+pixi run python main.py --no-display
 ```
 
 ## Components
