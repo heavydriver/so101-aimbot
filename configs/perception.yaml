@@ -64,9 +64,9 @@ cursor_offset_y: 0.0
 # size (at reference_height) around the crosshair. Requiring 80% purple plus
 # coverage in all four quadrants prevents edge clicks.
 center_check_half_px: 12
-center_check_min_fraction: 0.5
+center_check_min_fraction: 0.6
 # Geometric click gate: cursor must be within this fraction of target.radius_px.
-click_radius_ratio: 0.8
+click_radius_ratio: 0.9
 # Per target: move, then up to max_corrections correction moves (each from a
 # fresh frame) until the crosshair is on it, then click.
 max_corrections: 2
@@ -79,4 +79,4 @@ stable_tol_px: 20.0
 max_stable_frames: 4
 # After a click, wait up to this long for the replacement target to appear
 # (target count back to its pre-click value) before choosing the nearest one.
-respawn_wait_s: 0.1
+respawn_wait_s: 0.2
