@@ -1,0 +1,43 @@
+# Street Captcha on the display monitor (see configs/camera.yaml).
+# The pointer is a large #FF00BF cursor. mss does not capture it, so the
+# runner paints the system cursor onto the grab and keeps the hotspot only
+# when that magenta blob covers it.
+#
+# Model: Ollama Gemma 3 4B (the small vision model). One numbered-grid call.
+#   ollama pull gemma3:4b
+# Point model_url / model at another local server if you are not using Ollama.
+
+cursor_hsv_lower: [145, 100, 100]
+cursor_hsv_upper: [175, 255, 255]
+# Colored fill of the #FF00BF pointer (the live one is a few dozen pixels,
+# with a black outline). A few-pixel speck is ignored.
+min_cursor_area_px: 40
+# The click point may sit on the pointer's tip, just outside the colored fill.
+cursor_cover_margin_px: 12
+
+# reCAPTCHA-style header and Verify button (bright blue).
+header_hsv_lower: [95, 80, 80]
+header_hsv_upper: [125, 255, 255]
+header_min_width_px: 160
+header_min_aspect: 4.0
+
+grid_rows: 4
+grid_cols: 4
+# A grid line is a row or column that is mostly white.
+grid_line_min_fraction: 0.55
+
+checkbox_min_px: 16
+checkbox_max_px: 90
+checkbox_wait_s: 2.0
+
+# Hotspot must be this far inside a tile before the click. Scaled down for
+# small targets (the checkbox, Verify) so the inner region never vanishes.
+click_inset_px: 8
+# First move, then this many correction moves. No click if the hotspot never lands.
+max_corrections: 3
+# After the arm settles, wait so the next grab shows the pointer at rest.
+frame_delay_s: 0.05
+
+model_url: http://127.0.0.1:11434/api/chat
+model: gemma3:4b
+request_timeout_s: 120

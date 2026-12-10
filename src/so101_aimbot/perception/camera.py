@@ -75,6 +75,13 @@ class Camera:
         self.height = height
         self.source = source
 
+    @property
+    def origin(self) -> tuple[int, int]:
+        """Top-left of a display grab in screen pixels. (0, 0) for a webcam or clip."""
+        if self._monitor is None:
+            return (0, 0)
+        return int(self._monitor["left"]), int(self._monitor["top"])
+
     def read(self) -> NDArray[np.uint8]:
         if self.source == "display":
             assert self._sct is not None and self._monitor is not None
