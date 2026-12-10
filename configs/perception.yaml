@@ -63,8 +63,8 @@ cursor_offset_y: 0.0
 # Fast on-target check: fraction of purple pixels in a square of this half
 # size (at reference_height) around the crosshair. Requiring 80% purple plus
 # coverage in all four quadrants prevents edge clicks.
-center_check_half_px: 16
-center_check_min_fraction: 0.8
+center_check_half_px: 12
+center_check_min_fraction: 0.5
 # Geometric click gate: cursor must be within this fraction of target.radius_px.
 click_radius_ratio: 0.8
 # Per target: move, then up to max_corrections correction moves (each from a
@@ -75,7 +75,7 @@ max_corrections: 2
 frame_delay_s: 0.03
 # Corrections are planned only once two consecutive frames agree on the
 # cursor-to-target offset within this many pixels (up to max_stable_frames).
-stable_tol_px: 6.0
+stable_tol_px: 20.0
 max_stable_frames: 4
 # After a click, wait up to this long for the replacement target to appear
 # (target count back to its pre-click value) before choosing the nearest one.
